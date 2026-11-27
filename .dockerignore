@@ -1,0 +1,7 @@
+.git
+.github
+data
+.env
+*.db
+*.db-*
+bww-admin-helper-bot

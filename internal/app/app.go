@@ -1,0 +1,174 @@
+// Package app routes Telegram updates: the ticket relay, staff commands and stats commands.
+package app
+
+import (
+	"context"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/dllz/bww-admin-helper-bot/internal/bww"
+	"github.com/dllz/bww-admin-helper-bot/internal/config"
+	"github.com/dllz/bww-admin-helper-bot/internal/store"
+)
+
+// Stats is what the app needs from the Black Werewolf API (nil when stats are off).
+type Stats interface {
+	PlayerSummary(ctx context.Context, userID, groupID int64) (*bww.Summary, error)
+	PlayerStats(ctx context.Context, userID int64) (*bww.PlayerStats, error)
+	Player(ctx context.Context, userID int64) (*bww.Player, error)
+	Group(ctx context.Context, chatID int64) (*bww.Group, error)
+	GamesPlayed(ctx context.Context, chatID int64) (int64, bool, error)
+	LiveGame(ctx context.Context, chatID int64) (*bww.LiveGame, error)
+}
+
+// App holds the bot's dependencies.
+type App struct {
+	tg          Telegram
+	st          *store.Store
+	stats       Stats
+	cfg         config.Config
+	botUsername string
+	log         *slog.Logger
+	now         func() time.Time
+
+	locks sync.Map // user id -> *sync.Mutex; serialises topic creation per user
+
+	// background runs work that must not hold up the relay (card refreshes).
+	// Tests replace it to run inline.
+	background func(func())
+	bgWG       sync.WaitGroup
+}
+
+// New wires an App. stats may be nil.
+func New(tg Telegram, st *store.Store, stats Stats, cfg config.Config, botUsername string, log *slog.Logger) *App {
+	a := &App{tg: tg, st: st, stats: stats, cfg: cfg, botUsername: botUsername, log: log, now: time.Now}
+	a.background = func(f func()) {
+		a.bgWG.Add(1)
+		go func() { defer a.bgWG.Done(); f() }()
+	}
+	return a
+}
+
+// Wait blocks until background work has finished (used on shutdown).
+func (a *App) Wait() { a.bgWG.Wait() }
+
+func (a *App) lock(userID int64) func() {
+	m, _ := a.locks.LoadOrStore(userID, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// Handle is the bot.HandlerFunc for every update.
+func (a *App) Handle(ctx context.Context, _ *bot.Bot, u *models.Update) {
+	defer func() {
+		if r := recover(); r != nil {
+			a.log.Error("panic handling update", "update", u.ID, "panic", r)
+		}
+	}()
+	switch {
+	case u.Message != nil:
+		a.onMessage(ctx, u.Message)
+	case u.EditedMessage != nil:
+		a.onEdit(ctx, u.EditedMessage)
+	}
+}
+
+func (a *App) onMessage(ctx context.Context, m *models.Message) {
+	switch {
+	case m.Chat.Type == models.ChatTypePrivate:
+		a.onPrivate(ctx, m)
+	case m.Chat.ID == a.cfg.SupportChatID:
+		a.onSupport(ctx, m)
+	case m.Chat.Type == models.ChatTypeGroup || m.Chat.Type == models.ChatTypeSupergroup:
+		if name, args, ok := command(m.Text, a.botUsername); ok {
+			a.statsCommand(ctx, m, name, args, m.Chat.ID, 0)
+		}
+	}
+}
+
+func (a *App) onEdit(ctx context.Context, m *models.Message) {
+	switch {
+	case m.Chat.Type == models.ChatTypePrivate:
+		a.userEdit(ctx, m)
+	case m.Chat.ID == a.cfg.SupportChatID && m.MessageThreadID != 0 && a.isStaff(m):
+		a.staffEdit(ctx, m)
+	}
+}
+
+func (a *App) onPrivate(ctx context.Context, m *models.Message) {
+	if m.From == nil || m.From.IsBot {
+		return
+	}
+	if ban, err := a.st.GetBan(ctx, m.From.ID); err != nil {
+		a.log.Error("ban lookup", "err", err)
+		return
+	} else if ban != nil {
+		return
+	}
+	if name, args, ok := command(m.Text, a.botUsername); ok {
+		switch name {
+		case "start":
+			a.send(ctx, m.Chat.ID, 0, a.cfg.Greeting, false)
+			return
+		case "stats", "groupstats", "topplayers", "live":
+			a.statsCommand(ctx, m, name, args, a.cfg.BWWGroupID, 0)
+			return
+		}
+	}
+	if copyable(m) {
+		a.userMessage(ctx, m)
+	}
+}
+
+// isStaff accepts human members and anonymous admins posting as the group.
+func (a *App) isStaff(m *models.Message) bool {
+	if m.SenderChat != nil {
+		return m.SenderChat.ID == a.cfg.SupportChatID
+	}
+	return m.From != nil && !m.From.IsBot
+}
+
+func (a *App) senderID(m *models.Message) int64 {
+	if m.From != nil {
+		return m.From.ID
+	}
+	return 0
+}
+
+// send posts an HTML (or plain) message; errors are logged, never returned.
+func (a *App) send(ctx context.Context, chatID int64, threadID int, text string, html bool) *models.Message {
+	p := &bot.SendMessageParams{ChatID: chatID, MessageThreadID: threadID, Text: text,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}}
+	if html {
+		p.ParseMode = models.ParseModeHTML
+	}
+	msg, err := withRetry(ctx, func() (*models.Message, error) { return a.tg.SendMessage(ctx, p) })
+	if err != nil {
+		a.log.Warn("send failed", "chat", chatID, "err", err)
+		return nil
+	}
+	return msg
+}
+
+// reply answers a message in the same chat and topic.
+func (a *App) reply(ctx context.Context, m *models.Message, text string, html bool) {
+	p := &bot.SendMessageParams{
+		ChatID: m.Chat.ID, Text: text,
+		ReplyParameters:    &models.ReplyParameters{MessageID: m.ID, AllowSendingWithoutReply: true},
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
+	}
+	if m.IsTopicMessage {
+		p.MessageThreadID = m.MessageThreadID
+	}
+	if html {
+		p.ParseMode = models.ParseModeHTML
+	}
+	if _, err := withRetry(ctx, func() (*models.Message, error) { return a.tg.SendMessage(ctx, p) }); err != nil {
+		a.log.Warn("reply failed", "chat", m.Chat.ID, "err", err)
+	}
+}

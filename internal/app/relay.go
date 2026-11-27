@@ -1,0 +1,244 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"strconv"
+	"time"
+
+	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
+
+	"github.com/dllz/bww-admin-helper-bot/internal/format"
+	"github.com/dllz/bww-admin-helper-bot/internal/store"
+)
+
+const topicNameMax = 128
+
+func topicName(name string, userID int64) string {
+	suffix := " · " + strconv.FormatInt(userID, 10)
+	r := []rune(name)
+	if max := topicNameMax - len([]rune(suffix)); len(r) > max {
+		r = r[:max]
+	}
+	return string(r) + suffix
+}
+
+// userMessage relays a private message into the user's topic, creating or reopening it as needed.
+func (a *App) userMessage(ctx context.Context, m *models.Message) {
+	user := m.From
+	unlock := a.lock(user.ID)
+	defer unlock()
+
+	t, err := a.st.UpsertUser(ctx, user.ID, fullName(user), user.Username, user.LanguageCode)
+	if err != nil {
+		a.log.Error("upsert user", "user", user.ID, "err", err)
+		return
+	}
+	fresh := false
+	switch {
+	case t.ThreadID == 0:
+		fresh = true
+	case t.Closed:
+		if err := a.reopen(ctx, t); err != nil {
+			a.log.Info("reopen failed, creating a new topic", "user", user.ID, "err", err)
+			fresh = true
+		}
+	}
+	if fresh {
+		if t, err = a.createTopic(ctx, t); err != nil {
+			a.log.Error("create topic", "user", user.ID, "err", err)
+			return
+		}
+	}
+
+	topicMsg, err := a.copyToTopic(ctx, m, t.ThreadID)
+	if topicGone(err) {
+		a.log.Info("topic was deleted, creating a new one", "user", user.ID)
+		if t, err = a.createTopic(ctx, t); err != nil {
+			a.log.Error("recreate topic", "user", user.ID, "err", err)
+			return
+		}
+		fresh = true
+		topicMsg, err = a.copyToTopic(ctx, m, t.ThreadID)
+	}
+	if err != nil {
+		a.log.Error("copy to topic", "user", user.ID, "err", err)
+		return
+	}
+	if err := a.st.Link(ctx, user.ID, m.ID, topicMsg); err != nil {
+		a.log.Error("link", "err", err)
+	}
+	if fresh && a.cfg.AutoReply != "" {
+		a.send(ctx, m.Chat.ID, 0, a.cfg.AutoReply, false)
+	}
+}
+
+func (a *App) copyToTopic(ctx context.Context, m *models.Message, threadID int) (int, error) {
+	p := &bot.CopyMessageParams{
+		ChatID: a.cfg.SupportChatID, MessageThreadID: threadID, FromChatID: m.Chat.ID, MessageID: m.ID,
+	}
+	if m.ReplyToMessage != nil {
+		if target, _ := a.st.TopicMsgFor(ctx, m.Chat.ID, m.ReplyToMessage.ID); target != 0 {
+			p.ReplyParameters = &models.ReplyParameters{MessageID: target, AllowSendingWithoutReply: true}
+		}
+	}
+	id, err := withRetry(ctx, func() (*models.MessageID, error) { return a.tg.CopyMessage(ctx, p) })
+	if err != nil {
+		return 0, err
+	}
+	return id.ID, nil
+}
+
+// createTopic opens a new topic for the ticket and posts and pins the player card.
+// The card goes up straight away with the user's ID; stats are filled in afterwards.
+func (a *App) createTopic(ctx context.Context, t *store.Ticket) (*store.Ticket, error) {
+	topic, err := withRetry(ctx, func() (*models.ForumTopic, error) {
+		return a.tg.CreateForumTopic(ctx, &bot.CreateForumTopicParams{
+			ChatID: a.cfg.SupportChatID, Name: topicName(t.FullName, t.UserID),
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := a.st.SetThread(ctx, t.UserID, topic.MessageThreadID); err != nil {
+		return nil, err
+	}
+	t.ThreadID, t.CardMsgID, t.Closed = topic.MessageThreadID, 0, false
+
+	stats := format.CardStats{Enabled: a.stats != nil, Loading: a.stats != nil}
+	card := a.send(ctx, a.cfg.SupportChatID, t.ThreadID, a.cardText(t, stats), true)
+	if card != nil {
+		t.CardMsgID = card.ID
+		if err := a.st.SetCardMsg(ctx, t.UserID, card.ID); err != nil {
+			a.log.Error("save card id", "err", err)
+		}
+		if _, err := a.tg.PinChatMessage(ctx, &bot.PinChatMessageParams{
+			ChatID: a.cfg.SupportChatID, MessageID: card.ID, DisableNotification: true,
+		}); err != nil {
+			a.log.Info("could not pin card (missing Pin messages right?)", "err", err)
+		}
+	}
+	a.refreshCardLater(t.UserID)
+	return t, nil
+}
+
+func (a *App) reopen(ctx context.Context, t *store.Ticket) error {
+	_, err := a.tg.ReopenForumTopic(ctx, &bot.ReopenForumTopicParams{ChatID: a.cfg.SupportChatID, MessageThreadID: t.ThreadID})
+	if err != nil && !notModified(err) {
+		return err
+	}
+	if msg := a.send(ctx, a.cfg.SupportChatID, t.ThreadID, "🔓 Ticket reopened: the user wrote again.", false); msg == nil {
+		return fmt.Errorf("topic %d unusable", t.ThreadID)
+	}
+	if err := a.st.SetClosed(ctx, t.UserID, false); err != nil {
+		return err
+	}
+	t.Closed = false
+	a.refreshCardLater(t.UserID)
+	return nil
+}
+
+func (a *App) cardText(t *store.Ticket, s format.CardStats) string {
+	return format.Card(format.CardUser{ID: t.UserID, Name: t.FullName, Username: t.Username, Language: t.Language},
+		s, a.cfg.NotePrefix, a.now())
+}
+
+// refreshCardLater updates the card in the background so a slow or dead API never delays the relay.
+func (a *App) refreshCardLater(userID int64) {
+	if a.stats == nil {
+		return
+	}
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		a.refreshCard(ctx, userID)
+	})
+}
+
+// refreshCard re-renders the card with fresh stats. It reports whether the API answered.
+func (a *App) refreshCard(ctx context.Context, userID int64) bool {
+	t, err := a.st.TicketByUser(ctx, userID)
+	if err != nil || t == nil || t.CardMsgID == 0 {
+		return false
+	}
+	stats := format.CardStats{Enabled: a.stats != nil}
+	if a.stats != nil {
+		stats.Summary, stats.Err = a.stats.PlayerSummary(ctx, userID, a.cfg.BWWGroupID)
+		if stats.Err != nil {
+			a.log.Warn("stats for card", "user", userID, "err", stats.Err)
+		}
+	}
+	_, err = a.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID: a.cfg.SupportChatID, MessageID: t.CardMsgID, Text: a.cardText(t, stats),
+		ParseMode: models.ParseModeHTML, LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
+	})
+	if err != nil && !notModified(err) {
+		a.log.Info("update card", "user", userID, "err", err)
+	}
+	return stats.Err == nil
+}
+
+// staffMessage relays a staff message from a ticket topic to the user.
+func (a *App) staffMessage(ctx context.Context, m *models.Message, t *store.Ticket) {
+	if a.cfg.NotePrefix != "" && len(m.Text) >= len(a.cfg.NotePrefix) && m.Text[:len(a.cfg.NotePrefix)] == a.cfg.NotePrefix {
+		return // internal note
+	}
+	p := &bot.CopyMessageParams{ChatID: t.UserID, FromChatID: m.Chat.ID, MessageID: m.ID}
+	if m.ReplyToMessage != nil && m.ReplyToMessage.ID != m.MessageThreadID {
+		if uid, mid, _ := a.st.UserMsgFor(ctx, m.ReplyToMessage.ID); uid == t.UserID && mid != 0 {
+			p.ReplyParameters = &models.ReplyParameters{MessageID: mid, AllowSendingWithoutReply: true}
+		}
+	}
+	id, err := withRetry(ctx, func() (*models.MessageID, error) { return a.tg.CopyMessage(ctx, p) })
+	switch {
+	case errors.Is(err, bot.ErrorForbidden):
+		a.reply(ctx, m, "⚠️ Not delivered: the user blocked the bot or deleted their account.", false)
+		return
+	case err != nil:
+		a.reply(ctx, m, "⚠️ Not delivered: "+html.EscapeString(err.Error()), true)
+		return
+	}
+	if err := a.st.Link(ctx, t.UserID, id.ID, m.ID); err != nil {
+		a.log.Error("link", "err", err)
+	}
+}
+
+func (a *App) syncEdit(ctx context.Context, edited *models.Message, chatID int64, msgID int) {
+	var err error
+	switch {
+	case edited.Text != "":
+		_, err = a.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
+			ChatID: chatID, MessageID: msgID, Text: edited.Text, Entities: edited.Entities,
+		})
+	case edited.Caption != "" || edited.CaptionEntities != nil:
+		_, err = a.tg.EditMessageCaption(ctx, &bot.EditMessageCaptionParams{
+			ChatID: chatID, MessageID: msgID, Caption: edited.Caption, CaptionEntities: edited.CaptionEntities,
+		})
+	default:
+		return
+	}
+	if err != nil && !notModified(err) {
+		a.log.Info("edit sync failed", "chat", chatID, "msg", msgID, "err", err)
+	}
+}
+
+func (a *App) userEdit(ctx context.Context, m *models.Message) {
+	if m.From == nil {
+		return
+	}
+	if ban, _ := a.st.GetBan(ctx, m.From.ID); ban != nil {
+		return
+	}
+	if target, _ := a.st.TopicMsgFor(ctx, m.Chat.ID, m.ID); target != 0 {
+		a.syncEdit(ctx, m, a.cfg.SupportChatID, target)
+	}
+}
+
+func (a *App) staffEdit(ctx context.Context, m *models.Message) {
+	if uid, mid, _ := a.st.UserMsgFor(ctx, m.ID); uid != 0 {
+		a.syncEdit(ctx, m, uid, mid)
+	}
+}

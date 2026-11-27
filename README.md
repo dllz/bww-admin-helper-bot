@@ -1,0 +1,109 @@
+# bww-admin-helper-bot
+
+An open-source Telegram bot for running a group's support inbox, with
+[Black Werewolf](https://blackwerewolf.com) stats built in.
+
+People DM the bot. Each person gets their own **topic** in your team's private
+support group, with a pinned card showing who they are and how they play. Your team
+replies in the topic and the bot passes replies back. That's the base for a ticket
+system that one group fully controls and can extend.
+
+## Features
+
+**Tickets**
+- One forum topic per user, named `Name · ID`. All message types are relayed (text,
+  photos, video, voice, files, stickers, polls, locations, …).
+- **Pinned player card**: Telegram ID, @username, language, and from the Black Werewolf
+  API their games and play time in the last 7 days, whether they're a top player of your
+  group last week, total games and win/survival rates.
+- Replies are mapped both ways. A reply in the topic shows as a reply in the user's chat,
+  and the other way round.
+- **Edit sync** both ways (text and captions).
+- Messages starting with `//` are internal notes and never reach the user.
+- `/close` closes the ticket and the topic. It reopens when the user writes again. If a
+  topic is deleted by hand, a new one is made on the next message.
+- If the user blocked the bot, the topic says the reply wasn't delivered.
+
+**Bans**
+- `/ban [reason]` and `/unban` inside a ticket topic.
+- `/ban <id> [reason]` and `/unban <id>` anywhere in the support group, General
+  included. These work for people who have never messaged the bot.
+- `/banned` lists bans. Banned users' messages and edits are silently dropped.
+
+**Stats** (in any group the bot is in)
+
+| Command | Shows |
+| --- | --- |
+| `/stats` | Your stats, or someone's if you reply to them, or `/stats <id>`. In a ticket topic it shows the ticket owner's stats. |
+| `/groupstats` | Games played in the group and the top players |
+| `/topplayers` | Top 10 players by games in the last 7 days |
+| `/live` | The game running right now and who's alive |
+
+In the support group and in private chats these report on `BWW_GROUP_ID`.
+
+**If the stats API is down, nothing breaks.** Messages are relayed first, and stats are
+fetched afterwards with a short timeout. The card then shows just the ID and
+"stats unavailable" (use `/refresh` later), and stats commands say so. After repeated
+failures the bot stops calling the API for a minute.
+
+## Setup
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy the token.
+2. Create a private supergroup for your team and turn on **Topics**.
+3. Add the bot as an admin with **Manage topics** and **Pin messages**.
+4. Find the group's ID (it starts with `-100`). For example, forward a message from the
+   group to [@RawDataBot](https://t.me/RawDataBot).
+5. Copy [`.env.example`](.env.example) to `.env` and fill in `BOT_TOKEN` and
+   `SUPPORT_CHAT_ID`, plus the `BWW_*` settings if you want stats.
+
+At startup the bot checks that the support group has Topics on and that the bot has the
+rights it needs. If not, it exits and says what's missing.
+
+### Docker
+
+Images are published to Docker Hub from `main` (`latest`) and from version tags (`v1.2.3` becomes `1.2.3`), for linux/amd64.
+To build it yourself:
+
+```sh
+docker build -t bww-admin-helper-bot .
+docker run -d --name bww-admin-helper-bot --restart unless-stopped \
+  --env-file .env -v bww-admin-helper-bot:/data bww-admin-helper-bot
+```
+
+The image is about 15 MB and has no shell (distroless, runs as non-root). Everything
+the bot remembers lives in one SQLite file, `/data/bot.db`. Keep the volume and back up
+that file.
+
+Building on an Apple Silicon Mac for an x86 server: `docker buildx build --platform linux/amd64 -t … .`
+
+### Without Docker
+
+Go 1.26+:
+
+```sh
+go build -o bww-admin-helper-bot ./cmd/bww-admin-helper-bot
+set -a; . ./.env; set +a; ./bww-admin-helper-bot
+```
+
+## Development
+
+```sh
+go test -race ./...
+```
+
+| Package | What |
+| --- | --- |
+| `cmd/bww-admin-helper-bot` | startup, checks, wiring |
+| `internal/app` | update routing, ticket relay, staff commands, stats commands |
+| `internal/store` | SQLite: tickets, bans, message links, migrations |
+| `internal/bww` | Black Werewolf API client (cache, timeouts, circuit breaker) |
+| `internal/format` | HTML messages |
+| `internal/config` | environment settings |
+
+The app talks to Telegram through a small `Telegram` interface, so the relay is tested
+against a fake. See `internal/app/app_test.go`.
+
+## License
+
+[GNU AGPL v3](LICENSE). You can use, change and host this freely. If you run a
+modified version, you have to share its source with its users under the same license.

@@ -1,0 +1,110 @@
+package store
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestTicketLifecycle(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	tk, err := s.UpsertUser(ctx, 42, "Ann", "ann", "en")
+	if err != nil || tk.ThreadID != 0 || tk.Closed {
+		t.Fatalf("new ticket: %+v %v", tk, err)
+	}
+	must(t, s.SetThread(ctx, 42, 7))
+	must(t, s.SetCardMsg(ctx, 42, 99))
+	if tk, _ := s.TicketByThread(ctx, 7); tk == nil || tk.UserID != 42 || tk.CardMsgID != 99 {
+		t.Fatalf("by thread: %+v", tk)
+	}
+	must(t, s.SetClosed(ctx, 42, true))
+	must(t, s.SetThread(ctx, 42, 8)) // new topic reopens and resets the card
+	tk, _ = s.UpsertUser(ctx, 42, "Ann B", "", "")
+	if tk.ThreadID != 8 || tk.Closed || tk.CardMsgID != 0 || tk.FullName != "Ann B" || tk.Language != "en" {
+		t.Fatalf("after reopen: %+v", tk)
+	}
+	if tk, _ := s.TicketByThread(ctx, 0); tk != nil {
+		t.Fatal("thread 0 must not match")
+	}
+}
+
+func TestBansWithoutTicket(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, s.Ban(ctx, 555, "spam", 1))
+	if b, _ := s.GetBan(ctx, 555); b == nil || b.Reason != "spam" {
+		t.Fatalf("ban: %+v", b)
+	}
+	bans, names, err := s.Bans(ctx, 10)
+	if err != nil || len(bans) != 1 || names[0] != "" {
+		t.Fatalf("list: %v %v %v", bans, names, err)
+	}
+	if ok, _ := s.Unban(ctx, 555); !ok {
+		t.Fatal("unban should report a removed ban")
+	}
+	if ok, _ := s.Unban(ctx, 555); ok {
+		t.Fatal("second unban should report nothing removed")
+	}
+}
+
+func TestCounts(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	_, _ = s.UpsertUser(ctx, 1, "a", "", "")
+	_, _ = s.UpsertUser(ctx, 2, "b", "", "")
+	must(t, s.SetThread(ctx, 1, 10))
+	must(t, s.SetThread(ctx, 2, 11))
+	must(t, s.Ban(ctx, 2, "", 0))
+	c, err := s.Counts(ctx)
+	if err != nil || c != (Counts{Total: 2, Open: 1, Banned: 1}) {
+		t.Fatalf("counts: %+v %v", c, err)
+	}
+}
+
+func TestLinks(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, s.Link(ctx, 5, 100, 900))
+	if id, _ := s.TopicMsgFor(ctx, 5, 100); id != 900 {
+		t.Fatalf("topic msg: %d", id)
+	}
+	if uid, mid, _ := s.UserMsgFor(ctx, 900); uid != 5 || mid != 100 {
+		t.Fatalf("user msg: %d %d", uid, mid)
+	}
+	if id, _ := s.TopicMsgFor(ctx, 6, 100); id != 0 {
+		t.Fatal("other user must not match")
+	}
+}
+
+func TestReopenKeepsData(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "t.db")
+	s, err := Open(ctx, path)
+	must(t, err)
+	_, _ = s.UpsertUser(ctx, 1, "a", "", "")
+	_ = s.Close()
+	s, err = Open(ctx, path) // migrations must not rerun
+	must(t, err)
+	defer s.Close()
+	if tk, _ := s.TicketByUser(ctx, 1); tk == nil {
+		t.Fatal("data lost after reopen")
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

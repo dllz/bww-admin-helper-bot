@@ -1,0 +1,43 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+func TestRequired(t *testing.T) {
+	if _, err := Load(env(map[string]string{})); err == nil {
+		t.Fatal("expected error for missing BOT_TOKEN and SUPPORT_CHAT_ID")
+	}
+}
+
+func TestLoad(t *testing.T) {
+	c, err := Load(env(map[string]string{
+		"BOT_TOKEN":       "1:abc",
+		"SUPPORT_CHAT_ID": "-1001",
+		"BWW_API_URL":     "https://api.example/",
+		"BWW_API_HEADERS": "X-API-Key=a=b, X-Other = c",
+		"BWW_GROUP_ID":    "-1002",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SupportChatID != -1001 || c.BWWGroupID != -1002 || c.BWWAPIURL != "https://api.example" {
+		t.Fatalf("bad config: %+v", c)
+	}
+	if c.BWWHeaders["X-API-Key"] != "a=b" || c.BWWHeaders["X-Other"] != "c" {
+		t.Fatalf("bad headers: %v", c.BWWHeaders)
+	}
+	if !c.StatsEnabled() || c.StatsCacheTTL != time.Minute || c.NotePrefix != "//" {
+		t.Fatalf("bad defaults: %+v", c)
+	}
+}
+
+func TestBadValues(t *testing.T) {
+	_, err := Load(env(map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "abc", "BWW_API_HEADERS": "nope"}))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}
