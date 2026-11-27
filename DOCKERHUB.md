@@ -107,13 +107,13 @@ Images are built for **linux/amd64**.
 
 **Anywhere in the support group (staff):** `/ping`, `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`
 
-**Settings (support-group admins):** `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
+**Settings (support-group admins):** `/scan`, `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
 
 **Stats (everyone, any group):** `/stats` (or reply to someone, or `/stats <id>`), `/groupstats`, `/topplayers`, `/live`
 
 ## Switching from Livegram
 
-Revoke the bot's token in @BotFather (or disconnect the bot in Livegram), then put the new token in this container. The bot removes the old webhook at startup and keeps any pending messages. Existing topics are taken over as they come up. Livegram's bans aren't imported.
+Revoke the bot's token in @BotFather (or disconnect the bot in Livegram), then put the new token in this container. The bot removes the old webhook at startup and keeps any pending messages. On first start the bot scans for the old topics in the background and posts a short note in each old ticket topic. After that, users' messages go straight to their old topics. Livegram's bans aren't imported.
 
 ## License
 

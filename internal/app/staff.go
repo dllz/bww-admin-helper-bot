@@ -35,7 +35,8 @@ Settings (admins):
 /settings: show settings
 /setgroup &lt;id&gt;: your Werewolf group (top players, /groupstats here)
 /setgreeting &lt;text&gt;: the /start message
-/setautoreply &lt;text&gt; | off: sent when a new ticket opens`
+/setautoreply &lt;text&gt; | off: sent when a new ticket opens
+/scan: look for old (Livegram) ticket topics again`
 
 // onSupport handles everything posted in the support group.
 func (a *App) onSupport(ctx context.Context, m *models.Message) {
@@ -93,6 +94,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 	switch name {
 	case "help", "start":
 		a.reply(ctx, m, staffHelp, true)
+	case "scan":
+		a.rescan(ctx, m)
 	case "ping":
 		a.reply(ctx, m, a.pingText(), false)
 	case "close":

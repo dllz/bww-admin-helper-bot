@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -42,6 +43,8 @@ type App struct {
 	set   settings
 
 	startedAt time.Time
+	scanning  atomic.Bool
+	lifetime  context.Context // cancelled on shutdown; used by background work started from commands
 
 	// background runs work that must not hold up the relay (card refreshes).
 	// Tests replace it to run inline.
@@ -51,13 +54,17 @@ type App struct {
 
 // New wires an App. stats may be nil.
 func New(tg Telegram, st *store.Store, stats Stats, cfg config.Config, botUsername string, log *slog.Logger) *App {
-	a := &App{tg: tg, st: st, stats: stats, cfg: cfg, botUsername: botUsername, log: log, now: time.Now, startedAt: time.Now()}
+	a := &App{tg: tg, st: st, stats: stats, cfg: cfg, botUsername: botUsername, log: log, now: time.Now,
+		startedAt: time.Now(), lifetime: context.Background()}
 	a.background = func(f func()) {
 		a.bgWG.Add(1)
 		go func() { defer a.bgWG.Done(); f() }()
 	}
 	return a
 }
+
+// SetLifetime gives the app a context that is cancelled on shutdown.
+func (a *App) SetLifetime(ctx context.Context) { a.lifetime = ctx }
 
 // Wait blocks until background work has finished (used on shutdown).
 func (a *App) Wait() { a.bgWG.Wait() }

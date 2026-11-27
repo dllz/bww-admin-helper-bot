@@ -37,6 +37,12 @@ type fakeTG struct {
 	copyErr   []error
 	reopenEr  error
 	nonAdmins map[int64]bool
+
+	// For scan tests: when forum is set, only these thread IDs are topics.
+	forum     map[int]string
+	badAnswer bool // SendMessage into a topic returns a message without topic info
+	deleted   []int
+	actions   int
 }
 
 func (f *fakeTG) id() int { f.nextID++; return 1000 + f.nextID }
@@ -44,8 +50,39 @@ func (f *fakeTG) id() int { f.nextID++; return 1000 + f.nextID }
 func (f *fakeTG) SendMessage(_ context.Context, p *bot.SendMessageParams) (*models.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.forum != nil && p.MessageThreadID != 0 {
+		name, ok := f.forum[p.MessageThreadID]
+		if !ok {
+			return nil, fmt.Errorf("%w, Bad Request: message thread not found", bot.ErrorBadRequest)
+		}
+		f.sends = append(f.sends, p)
+		if f.badAnswer {
+			return &models.Message{ID: f.id()}, nil
+		}
+		return &models.Message{ID: f.id(), IsTopicMessage: true, MessageThreadID: p.MessageThreadID,
+			ReplyToMessage: &models.Message{ID: p.MessageThreadID, ForumTopicCreated: &models.ForumTopicCreated{Name: name}}}, nil
+	}
 	f.sends = append(f.sends, p)
 	return &models.Message{ID: f.id()}, nil
+}
+
+func (f *fakeTG) SendChatAction(_ context.Context, p *bot.SendChatActionParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.actions++
+	if f.forum != nil {
+		if _, ok := f.forum[p.MessageThreadID]; !ok {
+			return false, fmt.Errorf("%w, Bad Request: message thread not found", bot.ErrorBadRequest)
+		}
+	}
+	return true, nil
+}
+
+func (f *fakeTG) DeleteMessage(_ context.Context, p *bot.DeleteMessageParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, p.MessageID)
+	return true, nil
 }
 
 func (f *fakeTG) CopyMessage(_ context.Context, p *bot.CopyMessageParams) (*models.MessageID, error) {

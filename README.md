@@ -36,8 +36,13 @@ Run this bot with the same bot token and point it at the same group. Existing to
 - `/link` in a topic links it by hand: `/link <user id>`, or plain `/link` to use the
   topic's @username (once that user has written to the bot) or the forwarded message you're replying to.
 
-The Bot API can't list a group's topics, so there's no one-shot import. Topics that never
-come up again simply stay as they are. Livegram's bans are not imported.
+- **Startup scan:** the Bot API can't list topics, so on first start the bot looks for old topics
+  in the background. It checks message IDs from newest to oldest and posts a short "now handled by
+  the bot" note in each old ticket topic, which tells it the topic's name. Notes in topics that
+  aren't tickets are deleted again. Progress is saved and reported in General, and `/scan` runs it
+  again. After the scan, a user's first message goes straight to their old topic.
+
+Livegram's bans are not imported.
 
 **Settings** (support-group admins, stored in the database)
 - `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.

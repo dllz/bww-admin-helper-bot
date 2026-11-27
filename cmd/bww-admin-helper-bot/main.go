@@ -90,6 +90,8 @@ func run() error {
 	if err := a.LoadSettings(ctx); err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
+	a.SetLifetime(ctx)
+	a.StartTopicScan(ctx)
 	setCommands(ctx, b, cfg, log)
 
 	headerNames := make([]string, 0, len(cfg.BWWHeaders))
@@ -163,6 +165,7 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.L
 		{Command: "setgreeting", Description: "Set the /start message"},
 		{Command: "setautoreply", Description: "Set the new-ticket auto-reply, or off"},
 		{Command: "ping", Description: "Check the bot is running"},
+		{Command: "scan", Description: "Look for old (Livegram) ticket topics again"},
 		{Command: "help", Description: "Staff commands"},
 	}
 	staff = append(staff, public...)
