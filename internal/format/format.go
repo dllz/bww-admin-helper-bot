@@ -97,8 +97,10 @@ func Card(u CardUser, s CardStats, notePrefix string, at time.Time) string {
 
 func writeCardStats(b *strings.Builder, sum *bww.Summary) {
 	st := sum.Stats
-	if a := st.PreviousActivity; a != nil {
+	if a := st.PreviousActivity; a != nil && a.Games > 0 {
 		fmt.Fprintf(b, "📅 Last 7 days: <b>%s games</b> (%s)\n", num(a.Games), duration(a.Minutes))
+	} else {
+		b.WriteString("📅 Last 7 days: no games\n")
 	}
 	switch {
 	case !sum.TopKnown:

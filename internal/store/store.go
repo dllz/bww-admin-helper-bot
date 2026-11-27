@@ -40,6 +40,13 @@ var migrations = []string{
 	);
 	CREATE INDEX links_user ON message_links(user_id, user_msg_id);
 	CREATE INDEX links_topic ON message_links(topic_msg_id);`,
+	// Topics seen in the support group, with their names. Used to take over
+	// topics created by another bot (e.g. Livegram): the Bot API can't list topics.
+	`CREATE TABLE topics (
+		thread_id INTEGER PRIMARY KEY,
+		name      TEXT NOT NULL,
+		seen_at   INTEGER NOT NULL
+	);`,
 }
 
 // Ticket is a user who has written to the bot, and their topic.
@@ -157,6 +164,80 @@ func (s *Store) TicketByThread(ctx context.Context, threadID int) (*Ticket, erro
 		return nil, nil
 	}
 	return scanTicket(s.db.QueryRowContext(ctx, "SELECT "+ticketCols+" FROM users WHERE thread_id = ?", threadID))
+}
+
+// SaveTopic records (or renames) a topic seen in the support group.
+func (s *Store) SaveTopic(ctx context.Context, threadID int, name string) error {
+	if threadID == 0 || name == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO topics (thread_id, name, seen_at) VALUES (?, ?, ?)
+		ON CONFLICT(thread_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at`,
+		threadID, name, s.now().Unix())
+	return err
+}
+
+// TopicName returns a seen topic's name, or "".
+func (s *Store) TopicName(ctx context.Context, threadID int) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, "SELECT name FROM topics WHERE thread_id = ?", threadID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// UnclaimedTopic returns the most recently seen topic that no user is linked to
+// and for which match(name) is true. 0 if none.
+func (s *Store) UnclaimedTopic(ctx context.Context, match func(name string) bool) (int, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT t.thread_id, t.name FROM topics t
+		WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.thread_id = t.thread_id)
+		ORDER BY t.seen_at DESC`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return 0, err
+		}
+		if match(name) {
+			return id, nil
+		}
+	}
+	return 0, rows.Err()
+}
+
+// TicketByUsername finds a user who has written to the bot by @username (case-insensitive).
+func (s *Store) TicketByUsername(ctx context.Context, username string) (*Ticket, error) {
+	if username == "" {
+		return nil, nil
+	}
+	return scanTicket(s.db.QueryRowContext(ctx,
+		"SELECT "+ticketCols+" FROM users WHERE username = ? COLLATE NOCASE ORDER BY last_seen DESC LIMIT 1", username))
+}
+
+// ClaimThread links userID to threadID, unlinking any other user from that topic,
+// and marks the ticket open with no card yet.
+func (s *Store) ClaimThread(ctx context.Context, userID int64, threadID int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE users SET thread_id = NULL, card_msg_id = 0 WHERE thread_id = ? AND user_id <> ?", threadID, userID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE users SET thread_id = ?, card_msg_id = 0, closed = 0 WHERE user_id = ?", threadID, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetThread links a user to a (new) topic and marks the ticket open.

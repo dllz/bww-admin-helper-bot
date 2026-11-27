@@ -22,6 +22,7 @@ In a ticket topic:
 /refresh: reload the player card
 /info: who this ticket belongs to
 /stats: this user's Black Werewolf stats
+/link [user id]: link this topic to a user (for topics made by Livegram)
 
 Anywhere in this group:
 /ban &lt;id&gt; [reason], /unban &lt;id&gt;: by Telegram ID, no ticket needed
@@ -30,6 +31,7 @@ Anywhere in this group:
 
 // onSupport handles everything posted in the support group.
 func (a *App) onSupport(ctx context.Context, m *models.Message) {
+	a.learnTopic(ctx, m)
 	var t *store.Ticket
 	if m.IsTopicMessage && m.MessageThreadID != 0 {
 		var err error
@@ -61,7 +63,13 @@ func (a *App) onSupport(ctx context.Context, m *models.Message) {
 	if strings.HasPrefix(m.Text, "/") {
 		return // commands for other bots (or typos) are never relayed to the user
 	}
-	if t != nil && copyable(m) {
+	if !copyable(m) || a.isNote(m) {
+		return
+	}
+	if t == nil && m.IsTopicMessage && m.MessageThreadID != 0 {
+		t = a.unlinkedTopicMessage(ctx, m) // e.g. a topic left over from Livegram
+	}
+	if t != nil {
 		a.staffMessage(ctx, m, t)
 	}
 }
@@ -85,6 +93,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		a.ban(ctx, m, t, args)
 	case "unban":
 		a.unban(ctx, m, t, args)
+	case "link":
+		a.link(ctx, m, t, args)
 	case "banned":
 		a.listBans(ctx, m)
 	case "tickets":

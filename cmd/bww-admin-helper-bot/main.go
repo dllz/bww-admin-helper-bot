@@ -136,6 +136,7 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.L
 		{Command: "banned", Description: "List banned users"},
 		{Command: "refresh", Description: "Reload the player card"},
 		{Command: "info", Description: "Who this ticket belongs to"},
+		{Command: "link", Description: "Link this topic to a user: /link [id]"},
 		{Command: "tickets", Description: "Ticket counts"},
 		{Command: "help", Description: "Staff commands"},
 	}

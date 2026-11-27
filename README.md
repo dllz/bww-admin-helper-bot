@@ -24,6 +24,21 @@ system that one group fully controls and can extend.
   topic is deleted by hand, a new one is made on the next message.
 - If the user blocked the bot, the topic says the reply wasn't delivered.
 
+**Taking over from Livegram (or another bot)**
+
+Run this bot with the same bot token and point it at the same group. Existing topics
+(Livegram names them `Name | @username`) are taken over as they come up:
+- When someone posts in an old topic, the bot learns the topic's name.
+- When a user writes to the bot, a learned topic with their @username or ID in the name is
+  reused instead of creating a new one. Their card is pinned there.
+- Replying to one of the user's forwarded messages in an old topic links it to that user
+  and delivers the reply. This works unless the user hides their account on forwards.
+- `/link` in a topic links it by hand: `/link <user id>`, or plain `/link` to use the
+  topic's @username (once that user has written to the bot) or the forwarded message you're replying to.
+
+The Bot API can't list a group's topics, so there's no one-shot import. Topics that never
+come up again simply stay as they are. Livegram's bans are not imported.
+
 **Bans**
 - `/ban [reason]` and `/unban` inside a ticket topic.
 - `/ban <id> [reason]` and `/unban <id>` anywhere in the support group, General
@@ -38,6 +53,9 @@ system that one group fully controls and can extend.
 | `/groupstats` | Games played in the group and the top players |
 | `/topplayers` | Top 10 players by games in the last 7 days |
 | `/live` | The game running right now and who's alive |
+
+The API takes an `X-API-Key` header. To try the client against your own API and group:
+`BWW_LIVE_API_URL=<api url> BWW_LIVE_GROUP=<group id> BWW_LIVE_PLAYER=<user id> go test -run Live -v ./internal/format`
 
 In the support group and in private chats these report on `BWW_GROUP_ID`.
 
@@ -95,7 +113,7 @@ go test -race ./...
 | Package | What |
 | --- | --- |
 | `cmd/bww-admin-helper-bot` | startup, checks, wiring |
-| `internal/app` | update routing, ticket relay, staff commands, stats commands |
+| `internal/app` | update routing, ticket relay, staff commands, stats commands, topic takeover |
 | `internal/store` | SQLite: tickets, bans, message links, migrations |
 | `internal/bww` | Black Werewolf API client (cache, timeouts, circuit breaker) |
 | `internal/format` | HTML messages |

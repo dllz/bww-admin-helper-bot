@@ -120,8 +120,7 @@ func TestFailuresAndBreaker(t *testing.T) {
 	var calls atomic.Int32
 	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		w.WriteHeader(500)
-		_, _ = w.Write([]byte(`{"message":"You do not have permission to access this API"}`))
+		w.WriteHeader(503)
 	})
 	now := time.Unix(1000, 0)
 	c := New(Options{BaseURL: srv.URL, FailureLimit: 2, Cooldown: time.Minute, Now: func() time.Time { return now }})
@@ -155,6 +154,41 @@ func TestTimeoutAndRefused(t *testing.T) {
 	c = New(Options{BaseURL: "http://127.0.0.1:1"})
 	if _, err := c.PlayerStats(context.Background(), 1); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("refused: %v", err)
+	}
+}
+
+func TestAPIQuirks(t *testing.T) {
+	var calls atomic.Int32
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		switch r.URL.Path {
+		case "/group/1": // unknown group: 200 with an empty body
+		case "/player/2/stats": // unknown player: 500 NullPointerException
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"status":500,"message":"Cannot invoke \"PlayerStats.getId()\" because \"playerStats\" is null"}`))
+		case "/game/group/3/live": // server-side bug for one group
+			w.WriteHeader(500)
+			_, _ = w.Write([]byte(`{"status":500,"message":"Query did not return a unique result: 4 results were returned"}`))
+		default:
+			_, _ = w.Write([]byte(statsJSON))
+		}
+	})
+	c := New(Options{BaseURL: srv.URL, FailureLimit: 2})
+	ctx := context.Background()
+	if g, err := c.Group(ctx, 1); g != nil || err != nil {
+		t.Fatalf("empty body should be not found: %v %v", g, err)
+	}
+	if s, err := c.PlayerStats(ctx, 2); s != nil || err != nil {
+		t.Fatalf("null error should be not found: %v %v", s, err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := c.LiveGame(ctx, 3); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("server bug should be ErrUnavailable: %v", err)
+		}
+	}
+	// A broken endpoint for one group must not pause the API for everyone.
+	if s, err := c.PlayerStats(ctx, 9); err != nil || s == nil {
+		t.Fatalf("other calls should still work: %v %v", s, err)
 	}
 }
 

@@ -166,7 +166,7 @@ func (e *env) handle(m *models.Message) {
 	e.app.Handle(context.Background(), nil, &models.Update{Message: m})
 }
 
-var ann = &models.User{ID: 42, FirstName: "Ann", Username: "ann", LanguageCode: "en"}
+var ann = &models.User{ID: 42, FirstName: "Ann", Username: "ann_w", LanguageCode: "en"}
 var staffer = &models.User{ID: 7, FirstName: "Mod"}
 
 func dm(id int, text string) *models.Message {

@@ -35,7 +35,8 @@ type App struct {
 	log         *slog.Logger
 	now         func() time.Time
 
-	locks sync.Map // user id -> *sync.Mutex; serialises topic creation per user
+	locks  sync.Map // user id -> *sync.Mutex; serialises topic creation per user
+	hinted sync.Map // thread id -> true once the "topic not linked" hint was posted
 
 	// background runs work that must not hold up the relay (card refreshes).
 	// Tests replace it to run inline.

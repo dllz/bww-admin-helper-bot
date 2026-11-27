@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-telegram/bot"
@@ -48,8 +49,14 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 		}
 	}
 	if fresh {
-		if t, err = a.createTopic(ctx, t); err != nil {
-			a.log.Error("create topic", "user", user.ID, "err", err)
+		if old := a.findOldTopic(ctx, t); old != 0 {
+			a.log.Info("taking over existing topic", "user", user.ID, "thread", old)
+			t, err = a.adoptTopic(ctx, t, old)
+		} else {
+			t, err = a.createTopic(ctx, t)
+		}
+		if err != nil {
+			a.log.Error("open topic", "user", user.ID, "err", err)
 			return
 		}
 	}
@@ -107,7 +114,12 @@ func (a *App) createTopic(ctx context.Context, t *store.Ticket) (*store.Ticket, 
 		return nil, err
 	}
 	t.ThreadID, t.CardMsgID, t.Closed = topic.MessageThreadID, 0, false
+	a.postCard(ctx, t)
+	return t, nil
+}
 
+// postCard posts and pins the player card in the ticket's topic, then fills in stats in the background.
+func (a *App) postCard(ctx context.Context, t *store.Ticket) {
 	stats := format.CardStats{Enabled: a.stats != nil, Loading: a.stats != nil}
 	card := a.send(ctx, a.cfg.SupportChatID, t.ThreadID, a.cardText(t, stats), true)
 	if card != nil {
@@ -122,7 +134,6 @@ func (a *App) createTopic(ctx context.Context, t *store.Ticket) (*store.Ticket, 
 		}
 	}
 	a.refreshCardLater(t.UserID)
-	return t, nil
 }
 
 func (a *App) reopen(ctx context.Context, t *store.Ticket) error {
@@ -182,9 +193,13 @@ func (a *App) refreshCard(ctx context.Context, userID int64) bool {
 }
 
 // staffMessage relays a staff message from a ticket topic to the user.
+func (a *App) isNote(m *models.Message) bool {
+	return a.cfg.NotePrefix != "" && strings.HasPrefix(m.Text, a.cfg.NotePrefix)
+}
+
 func (a *App) staffMessage(ctx context.Context, m *models.Message, t *store.Ticket) {
-	if a.cfg.NotePrefix != "" && len(m.Text) >= len(a.cfg.NotePrefix) && m.Text[:len(a.cfg.NotePrefix)] == a.cfg.NotePrefix {
-		return // internal note
+	if a.isNote(m) {
+		return
 	}
 	p := &bot.CopyMessageParams{ChatID: t.UserID, FromChatID: m.Chat.ID, MessageID: m.ID}
 	if m.ReplyToMessage != nil && m.ReplyToMessage.ID != m.MessageThreadID {

@@ -102,6 +102,37 @@ func TestReopenKeepsData(t *testing.T) {
 	}
 }
 
+func TestTopicsAndClaim(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, s.SaveTopic(ctx, 50, "Beck | @craewm"))
+	must(t, s.SaveTopic(ctx, 51, "Yuno | @Unlucky_shit"))
+	must(t, s.SaveTopic(ctx, 50, "Beck | @craewm (renamed)"))
+	if n, _ := s.TopicName(ctx, 50); n != "Beck | @craewm (renamed)" {
+		t.Fatalf("name: %q", n)
+	}
+	_, _ = s.UpsertUser(ctx, 1, "Beck", "craewm", "")
+	byName := func(want string) func(string) bool {
+		return func(n string) bool { return len(n) >= len(want) && n[:len(want)] == want }
+	}
+	if id, _ := s.UnclaimedTopic(ctx, byName("Beck")); id != 50 {
+		t.Fatalf("unclaimed: %d", id)
+	}
+	must(t, s.ClaimThread(ctx, 1, 50))
+	if id, _ := s.UnclaimedTopic(ctx, byName("Beck")); id != 0 {
+		t.Fatal("claimed topic still offered")
+	}
+	// moving the topic to another user unlinks the first
+	_, _ = s.UpsertUser(ctx, 2, "Other", "", "")
+	must(t, s.ClaimThread(ctx, 2, 50))
+	if tk, _ := s.TicketByUser(ctx, 1); tk.ThreadID != 0 {
+		t.Fatalf("old owner still linked: %+v", tk)
+	}
+	if tk, _ := s.TicketByUsername(ctx, "CRAEWM"); tk == nil || tk.UserID != 1 {
+		t.Fatalf("by username: %+v", tk)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

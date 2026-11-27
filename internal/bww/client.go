@@ -14,6 +14,7 @@
 package bww
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -97,21 +99,30 @@ func (c *Client) get(ctx context.Context, path string, out any) (found bool, err
 	}
 
 	body, status, err := c.fetch(ctx, path)
-	if err == nil && status != http.StatusOK && status != http.StatusNotFound {
-		err = fmt.Errorf("HTTP %d", status)
-	}
+	notFound := status == http.StatusNotFound || (status == http.StatusInternalServerError && isNullError(body))
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err != nil {
+	switch {
+	case err != nil || status == http.StatusTooManyRequests || status >= http.StatusBadGateway:
+		// The API is down, slow or overloaded: count towards pausing it.
 		c.failures++
 		if c.failures >= c.opt.FailureLimit {
 			c.openUntil = now.Add(c.opt.Cooldown)
 			c.failures = 0
 		}
+		if err == nil {
+			err = fmt.Errorf("HTTP %d", status)
+		}
 		return false, fmt.Errorf("%w: %s: %v", ErrUnavailable, path, err)
+	case status != http.StatusOK && !notFound:
+		// The API answered but this request failed (e.g. a server-side bug for one group):
+		// report it, but don't pause the API for everything else.
+		c.failures = 0
+		return false, fmt.Errorf("%w: %s: HTTP %d: %s", ErrUnavailable, path, status, errorMessage(body))
 	}
 	c.failures = 0
-	if status == http.StatusNotFound {
+	if notFound {
 		body = nil
 	}
 	c.cache[path] = cacheEntry{expires: now.Add(c.opt.CacheTTL), body: body}
@@ -151,12 +162,26 @@ func (c *Client) fetch(ctx context.Context, path string) ([]byte, int, error) {
 	return body, resp.StatusCode, err
 }
 
-func decode(body []byte, out any) (bool, error) {
-	if body == nil {
-		return false, nil
+// isNullError spots the API's "no such row" bug: it answers unknown players and
+// groups with HTTP 500 and a NullPointerException message instead of a 404.
+func isNullError(body []byte) bool {
+	msg := errorMessage(body)
+	return strings.Contains(msg, "is null") || strings.Contains(msg, "because the return value")
+}
+
+func errorMessage(body []byte) string {
+	var e struct {
+		Message string `json:"message"`
 	}
-	if len(body) == 0 {
-		return true, nil
+	if json.Unmarshal(body, &e) != nil {
+		return ""
+	}
+	return e.Message
+}
+
+func decode(body []byte, out any) (bool, error) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return false, nil // the API answers unknown groups with 200 and an empty body
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return false, fmt.Errorf("%w: bad JSON: %v", ErrUnavailable, err)
