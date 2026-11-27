@@ -92,7 +92,15 @@ func run() error {
 	}
 	setCommands(ctx, b, cfg, log)
 
-	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "stats", cfg.StatsEnabled())
+	headerNames := make([]string, 0, len(cfg.BWWHeaders))
+	for name := range cfg.BWWHeaders {
+		headerNames = append(headerNames, name) // names only, never values
+	}
+	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "stats", cfg.StatsEnabled(),
+		"stats_auth_headers", headerNames)
+	if cfg.StatsEnabled() && len(headerNames) == 0 {
+		log.Warn("BWW_API_URL is set but BWW_API_HEADERS is empty; the API will likely reject requests (Missing Header)")
+	}
 	b.Start(ctx) // blocks until SIGINT/SIGTERM
 	a.Wait()
 	log.Info("stopped")
