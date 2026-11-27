@@ -1,0 +1,81 @@
+// Package plugin is the interface between the core bot and optional, group-specific modules.
+//
+// A plugin adds staff commands in the support group and may run background work.
+// It keeps its own data in a key/value store namespaced to the plugin, so it never
+// touches the core database schema. Plugins are enabled per deployment with PLUGINS=name,other.
+package plugin
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+
+	"github.com/dllz/bww-admin-helper-bot/internal/bww"
+)
+
+// Plugin is an optional module.
+type Plugin interface {
+	// Name is the identifier used in PLUGINS.
+	Name() string
+	// Commands lists the plugin's staff commands (support group only).
+	Commands() []Command
+	// Init is called once, before Run and before any command.
+	Init(h Host)
+	// Run does background work until ctx is cancelled. Return nil at once if there is none.
+	Run(ctx context.Context) error
+}
+
+// Command is one staff command.
+type Command struct {
+	Name        string // without the slash
+	Description string // shown in Telegram's command menu
+	Help        string // one line for /help, HTML
+	AdminOnly   bool
+	Handle      func(ctx context.Context, c *Call)
+}
+
+// Call is one use of a command.
+type Call struct {
+	Msg    *models.Message
+	Args   string
+	Ticket *Ticket // the ticket whose topic the command was used in, or nil
+}
+
+// Ticket is what plugins see of a ticket.
+type Ticket struct {
+	UserID   int64
+	ThreadID int
+	Name     string
+}
+
+// Stats is the part of the Black Werewolf API plugins may use.
+type Stats interface {
+	PlayerStats(ctx context.Context, userID int64) (*bww.PlayerStats, error)
+	Player(ctx context.Context, userID int64) (*bww.Player, error)
+}
+
+// KV is a plugin's private key/value store.
+type KV interface {
+	Get(ctx context.Context, key string) (value string, ok bool, err error)
+	Set(ctx context.Context, key, value string) error
+	Delete(ctx context.Context, key string) error
+	// List returns every key starting with prefix.
+	List(ctx context.Context, prefix string) (map[string]string, error)
+}
+
+// Host is what the core bot offers a plugin.
+type Host interface {
+	// Reply answers a command message (HTML).
+	Reply(ctx context.Context, m *models.Message, text string)
+	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
+	Post(ctx context.Context, threadID int, text string) error
+	TicketByThread(ctx context.Context, threadID int) (*Ticket, error)
+	TicketByUser(ctx context.Context, userID int64) (*Ticket, error)
+	// Stats is nil when the stats API isn't configured.
+	Stats() Stats
+	Data() KV
+	Log() *slog.Logger
+	Now() time.Time
+}

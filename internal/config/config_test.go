@@ -19,12 +19,16 @@ func TestLoad(t *testing.T) {
 		"SUPPORT_CHAT_ID": "-1001",
 		"BWW_API_URL":     "https://api.example/",
 		"BWW_API_HEADERS": "X-API-Key=a=b, X-Other = c",
+		"PLUGINS":         " CheckGames, ",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.SupportChatID != -1001 || c.BWWAPIURL != "https://api.example" {
 		t.Fatalf("bad config: %+v", c)
+	}
+	if len(c.Plugins) != 1 || c.Plugins[0] != "checkgames" {
+		t.Fatalf("plugins: %v", c.Plugins)
 	}
 	if c.BWWHeaders["X-API-Key"] != "a=b" || c.BWWHeaders["X-Other"] != "c" {
 		t.Fatalf("bad headers: %v", c.BWWHeaders)

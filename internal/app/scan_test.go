@@ -31,8 +31,8 @@ func TestScanLearnsOldTopicsAndUserIsMatched(t *testing.T) {
 	if e.tg.actions != 29 {
 		t.Errorf("expected 29 typing probes, got %d", e.tg.actions)
 	}
-	if len(e.tg.deleted) != 1 {
-		t.Errorf("only the note in the team topic should be deleted, got %v", e.tg.deleted)
+	if len(e.tg.deleted) != 3 {
+		t.Errorf("every note should be deleted, got %v", e.tg.deleted)
 	}
 	if !strings.Contains(e.tg.edits[len(e.tg.edits)-1].Text, "Found 2 old ticket topics") {
 		t.Errorf("final status: %q", e.tg.edits[len(e.tg.edits)-1].Text)

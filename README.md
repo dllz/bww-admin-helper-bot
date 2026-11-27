@@ -44,6 +44,21 @@ Run this bot with the same bot token and point it at the same group. Existing to
 
 Livegram's bans are not imported.
 
+**Plugins** (optional, enable with `PLUGINS=name,other`)
+
+Group-specific features live in plugins under `internal/plugins/`, kept out of the core. Each
+plugin gets its own staff commands, background work and private key/value storage through
+the small interface in `internal/plugin`.
+
+- `checkgames`: weekly games checks, for example for someone unbanned on condition they
+  play 45 games a week.
+  - `/checkgames [user id] [games] [weeks]`: in a ticket topic the user is the ticket's user. Games
+    default to `/setcheckgames` (45), weeks to 1. The bot records the player's total games, and every
+    7 days it reports how many they played that week against the target, in their ticket topic
+    (or General). If the stats API is down at report time, the report waits until it's back.
+  - `/checks` lists running checks, `/cancelcheck [user id]` stops one, and `/setcheckgames <n>` (admins) sets the default.
+  - Games are counted across all groups, since the API gives a per-player total.
+
 **Settings** (support-group admins, stored in the database)
 - `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.
 - `/setgreeting <text>`: the reply to /start. `/setautoreply <text>`: sent once when a new ticket opens (`off` to disable).
@@ -136,6 +151,8 @@ go test -race ./...
 | `internal/bww` | Black Werewolf API client (cache, timeouts, circuit breaker) |
 | `internal/format` | HTML messages |
 | `internal/config` | environment settings |
+| `internal/plugin` | the plugin interface |
+| `internal/plugins/*` | optional plugins (e.g. `checkgames`) |
 
 The app talks to Telegram through a small `Telegram` interface, so the relay is tested
 against a fake. See `internal/app/app_test.go`.

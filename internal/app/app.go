@@ -13,6 +13,7 @@ import (
 
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 	"github.com/dllz/bww-admin-helper-bot/internal/config"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
@@ -43,8 +44,12 @@ type App struct {
 	set   settings
 
 	startedAt time.Time
-	scanning  atomic.Bool
-	lifetime  context.Context // cancelled on shutdown; used by background work started from commands
+
+	plugins    []plugin.Plugin
+	pluginCmds map[string]pluginCommand
+	scanning   atomic.Bool
+	cleaning   atomic.Bool
+	lifetime   context.Context // cancelled on shutdown; used by background work started from commands
 
 	// background runs work that must not hold up the relay (card refreshes).
 	// Tests replace it to run inline.

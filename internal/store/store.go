@@ -52,6 +52,13 @@ var migrations = []string{
 		key   TEXT PRIMARY KEY,
 		value TEXT NOT NULL
 	);`,
+	// Private key/value data of optional plugins.
+	`CREATE TABLE plugin_data (
+		plugin TEXT NOT NULL,
+		key    TEXT NOT NULL,
+		value  TEXT NOT NULL,
+		PRIMARY KEY (plugin, key)
+	);`,
 }
 
 // Ticket is a user who has written to the bot, and their topic.
@@ -200,6 +207,49 @@ func (s *Store) SetSetting(ctx context.Context, key, value string) error {
 	return err
 }
 
+// PluginGet reads one plugin value.
+func (s *Store) PluginGet(ctx context.Context, plugin, key string) (string, bool, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, "SELECT value FROM plugin_data WHERE plugin = ? AND key = ?", plugin, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return v, err == nil, err
+}
+
+// PluginSet writes one plugin value.
+func (s *Store) PluginSet(ctx context.Context, plugin, key, value string) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO plugin_data (plugin, key, value) VALUES (?, ?, ?)
+		ON CONFLICT(plugin, key) DO UPDATE SET value = excluded.value`, plugin, key, value)
+	return err
+}
+
+// PluginDelete removes one plugin value.
+func (s *Store) PluginDelete(ctx context.Context, plugin, key string) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM plugin_data WHERE plugin = ? AND key = ?", plugin, key)
+	return err
+}
+
+// PluginList returns a plugin's values whose key starts with prefix.
+func (s *Store) PluginList(ctx context.Context, plugin, prefix string) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT key, value FROM plugin_data WHERE plugin = ? AND substr(key, 1, ?) = ?", plugin, len(prefix), prefix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
 // SaveTopic records (or renames) a topic seen in the support group.
 func (s *Store) SaveTopic(ctx context.Context, threadID int, name string) error {
 	if threadID == 0 || name == "" {
@@ -210,6 +260,23 @@ func (s *Store) SaveTopic(ctx context.Context, threadID int, name string) error 
 		ON CONFLICT(thread_id) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at`,
 		threadID, name, s.now().Unix())
 	return err
+}
+
+// MaxOldTopicID returns the highest seen topic ID that no user is linked to (0 if none).
+func (s *Store) MaxOldTopicID(ctx context.Context) (int, error) {
+	var id int
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(t.thread_id), 0) FROM topics t
+		WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.thread_id = t.thread_id)`).Scan(&id)
+	return id, err
+}
+
+// IsKnownBotMessage reports whether msgID is a card or a relayed copy the bot keeps track of.
+func (s *Store) IsKnownBotMessage(ctx context.Context, msgID int) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM users WHERE card_msg_id = ?) + (SELECT COUNT(*) FROM message_links WHERE topic_msg_id = ?)`,
+		msgID, msgID).Scan(&n)
+	return n > 0, err
 }
 
 // TopicName returns a seen topic's name, or "".
@@ -228,7 +295,7 @@ func (s *Store) UnclaimedTopic(ctx context.Context, match func(name string) bool
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT t.thread_id, t.name FROM topics t
 		WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.thread_id = t.thread_id)
-		ORDER BY t.seen_at DESC`)
+		ORDER BY t.thread_id DESC`)
 	if err != nil {
 		return 0, err
 	}

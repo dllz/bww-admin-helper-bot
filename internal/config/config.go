@@ -17,6 +17,7 @@ type Config struct {
 	TelegramAPIURL string
 	NotePrefix     string
 	LogLevel       string
+	Plugins        []string // optional modules, from PLUGINS=name,other
 
 	BWWAPIURL     string            // empty disables stats
 	BWWHeaders    map[string]string // auth headers sent with every API request
@@ -42,6 +43,11 @@ func Load(getenv func(string) string) (Config, error) {
 		NotePrefix:     get("NOTE_PREFIX", "//"),
 		LogLevel:       strings.ToUpper(get("LOG_LEVEL", "INFO")),
 		BWWAPIURL:      strings.TrimRight(get("BWW_API_URL", ""), "/"),
+	}
+	for _, p := range strings.Split(getenv("PLUGINS"), ",") {
+		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {
+			c.Plugins = append(c.Plugins, p)
+		}
 	}
 	var errs []error
 	if c.BotToken == "" {

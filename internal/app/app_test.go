@@ -43,6 +43,20 @@ type fakeTG struct {
 	badAnswer bool // SendMessage into a topic returns a message without topic info
 	deleted   []int
 	actions   int
+	// For cleanup tests: messages the bot "owns", by ID -> text.
+	own        map[int]string
+	markupEdit int
+}
+
+func (f *fakeTG) EditMessageReplyMarkup(_ context.Context, p *bot.EditMessageReplyMarkupParams) (*models.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.markupEdit++
+	text, ok := f.own[p.MessageID]
+	if !ok {
+		return nil, fmt.Errorf("%w, Bad Request: message can't be edited", bot.ErrorBadRequest)
+	}
+	return &models.Message{ID: p.MessageID, Text: text}, nil
 }
 
 func (f *fakeTG) id() int { f.nextID++; return 1000 + f.nextID }

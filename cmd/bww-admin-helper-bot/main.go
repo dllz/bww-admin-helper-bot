@@ -18,6 +18,8 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/app"
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 	"github.com/dllz/bww-admin-helper-bot/internal/config"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugins/checkgames"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
@@ -91,15 +93,19 @@ func run() error {
 		return fmt.Errorf("load settings: %w", err)
 	}
 	a.SetLifetime(ctx)
+	if err := enablePlugins(a, cfg.Plugins); err != nil {
+		return err
+	}
 	a.StartTopicScan(ctx)
-	setCommands(ctx, b, cfg, log)
+	a.RunPlugins(ctx)
+	setCommands(ctx, b, cfg, a.PluginBotCommands(), log)
 
 	headerNames := make([]string, 0, len(cfg.BWWHeaders))
 	for name := range cfg.BWWHeaders {
 		headerNames = append(headerNames, name) // names only, never values
 	}
 	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "stats", cfg.StatsEnabled(),
-		"stats_auth_headers", headerNames)
+		"stats_auth_headers", headerNames, "plugins", cfg.Plugins)
 	if cfg.StatsEnabled() && len(headerNames) == 0 {
 		log.Warn("BWW_API_URL is set but BWW_API_HEADERS is empty; the API will likely reject requests (Missing Header)")
 	}
@@ -141,7 +147,24 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 	return nil
 }
 
-func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.Logger) {
+// available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
+var available = map[string]func() plugin.Plugin{
+	"checkgames": checkgames.New,
+}
+
+func enablePlugins(a *app.App, names []string) error {
+	var ps []plugin.Plugin
+	for _, n := range names {
+		newPlugin, ok := available[n]
+		if !ok {
+			return fmt.Errorf("PLUGINS: unknown plugin %q", n)
+		}
+		ps = append(ps, newPlugin())
+	}
+	return a.EnablePlugins(ps...)
+}
+
+func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, pluginCmds []models.BotCommand, log *slog.Logger) {
 	var public []models.BotCommand
 	if cfg.StatsEnabled() {
 		public = []models.BotCommand{
@@ -166,8 +189,10 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.L
 		{Command: "setautoreply", Description: "Set the new-ticket auto-reply, or off"},
 		{Command: "ping", Description: "Check the bot is running"},
 		{Command: "scan", Description: "Look for old (Livegram) ticket topics again"},
+		{Command: "cleanupnotes", Description: "Remove notes an earlier scan left in old topics"},
 		{Command: "help", Description: "Staff commands"},
 	}
+	staff = append(staff, pluginCmds...)
 	staff = append(staff, public...)
 	if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: public, Scope: &models.BotCommandScopeDefault{}}); err != nil {
 		log.Warn("set public commands", "err", err)

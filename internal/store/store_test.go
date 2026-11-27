@@ -146,6 +146,26 @@ func TestSettings(t *testing.T) {
 	}
 }
 
+func TestPluginData(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, s.PluginSet(ctx, "p", "check:1", "a"))
+	must(t, s.PluginSet(ctx, "p", "check:2", "b"))
+	must(t, s.PluginSet(ctx, "p", "other", "c"))
+	must(t, s.PluginSet(ctx, "q", "check:3", "d"))
+	m, err := s.PluginList(ctx, "p", "check:")
+	if err != nil || len(m) != 2 || m["check:2"] != "b" {
+		t.Fatalf("list: %v %v", m, err)
+	}
+	must(t, s.PluginDelete(ctx, "p", "check:1"))
+	if _, ok, _ := s.PluginGet(ctx, "p", "check:1"); ok {
+		t.Fatal("not deleted")
+	}
+	if v, ok, _ := s.PluginGet(ctx, "q", "check:3"); !ok || v != "d" {
+		t.Fatal("plugins must be isolated")
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

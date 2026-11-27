@@ -16,8 +16,8 @@ import (
 // The Bot API can't list topics, and a topic's ID is the ID of the message that created it.
 // So the scan walks message IDs from newest to oldest:
 //  1. a "typing…" action tells cheaply whether an ID is a topic (nothing is posted);
-//  2. for topics it posts a short note. Telegram's answer includes the topic's name, which is saved.
-//     Notes in topics that don't look like tickets (no @username or ID in the name) are deleted again.
+//  2. for topics it posts a short note. Telegram's answer includes the topic's name, which is saved,
+//     and the note is deleted straight away.
 //
 // Progress is saved, so a restart continues where it stopped. With the names saved, a user's
 // first message is matched to their old topic straight away (see findOldTopic).
@@ -142,16 +142,14 @@ func (a *App) probeTopic(ctx context.Context, id int) (name string, isTicket boo
 		a.deleteQuietly(ctx, msg.ID)
 		return "", false, errNotATopicAnswer
 	}
+	// The note only served to learn the name: remove it so it leaves no unread message behind.
+	a.deleteQuietly(ctx, msg.ID)
 	name = created.ForumTopicCreated.Name
 	if err := a.st.SaveTopic(ctx, id, name); err != nil {
 		return "", false, err
 	}
 	p := parseTopicName(name)
-	if p.Username == "" && p.UserID == 0 {
-		a.deleteQuietly(ctx, msg.ID) // a team topic, not a ticket: leave no trace
-		return name, false, nil
-	}
-	return name, true, nil
+	return name, p.Username != "" || p.UserID != 0, nil
 }
 
 // ignoreProbeError turns "not a topic" answers into nil and keeps real failures.

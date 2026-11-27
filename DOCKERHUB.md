@@ -74,6 +74,7 @@ volumes:
 | `DB_PATH` | | `/data/bot.db` | SQLite database file |
 | `TELEGRAM_API_URL` | | | A self-hosted Bot API server, if you run one |
 | `LOG_LEVEL` | | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
+| `PLUGINS` | | | Optional modules, comma-separated. `checkgames` adds weekly games checks (`/checkgames`, `/checks`, `/cancelcheck`, `/setcheckgames`) |
 
 The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Admins set them in Telegram, and they're stored in the database.
 
