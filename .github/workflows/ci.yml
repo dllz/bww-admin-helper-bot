@@ -64,3 +64,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Keep the Docker Hub page in sync with DOCKERHUB.md. Needs DOCKER_PAT with the
+      # Read, Write, Delete scope; a failure here doesn't fail the (already pushed) image.
+      - uses: peter-evans/dockerhub-description@v4
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        with:
+          username: ${{ vars.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PAT }}
+          repository: ${{ vars.DOCKER_USERNAME }}/bww-admin-helper-bot
+          short-description: "Telegram support inbox: one forum topic per user, bans, edit sync, Black Werewolf stats"
+          readme-filepath: ./DOCKERHUB.md
