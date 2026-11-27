@@ -61,14 +61,15 @@ rights it needs. If not, it exits and says what's missing.
 
 ### Docker
 
-Images are published to Docker Hub from `main` (`latest`) and from version tags (`v1.2.3` becomes `1.2.3`), for linux/amd64.
-To build it yourself:
+Images are on Docker Hub as [`stubbornrobot/bww-admin-helper-bot`](https://hub.docker.com/r/stubbornrobot/bww-admin-helper-bot) (linux/amd64).
+`latest` follows `main`, and version tags such as `v1.2.3` publish `1.2.3`.
 
 ```sh
-docker build -t bww-admin-helper-bot .
 docker run -d --name bww-admin-helper-bot --restart unless-stopped \
-  --env-file .env -v bww-admin-helper-bot:/data bww-admin-helper-bot
+  --env-file .env -v bww-admin-helper-bot:/data stubbornrobot/bww-admin-helper-bot:latest
 ```
+
+To build it yourself: `docker build -t bww-admin-helper-bot .`
 
 The image is about 15 MB and has no shell (distroless, runs as non-root). Everything
 the bot remembers lives in one SQLite file, `/data/bot.db`. Keep the volume and back up
