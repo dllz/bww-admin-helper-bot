@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
@@ -121,6 +122,31 @@ func (h *pluginHost) Post(ctx context.Context, threadID int, text string) error 
 		return errors.New("send failed")
 	}
 	return nil
+}
+
+func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string) error {
+	_, err := withRetry(ctx, func() (*models.Message, error) {
+		return h.app.tg.SendMessage(ctx, &bot.SendMessageParams{
+			ChatID: userID, Text: text, ParseMode: models.ParseModeHTML,
+			LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
+		})
+	})
+	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
+		return plugin.ErrCannotMessage
+	}
+	return err
+}
+
+func (h *pluginHost) WerewolfGroup() int64 { return h.app.werewolfGroup() }
+
+// pluginPrivate offers a private message to plugins; true means one of them handled it.
+func (a *App) pluginPrivate(ctx context.Context, m *models.Message) bool {
+	for _, p := range a.plugins {
+		if ph, ok := p.(plugin.PrivateHandler); ok && ph.HandlePrivate(ctx, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func ticketView(t *store.Ticket, err error) (*plugin.Ticket, error) {

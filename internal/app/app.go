@@ -128,11 +128,16 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 	} else if ban != nil {
 		return
 	}
-	if name, args, ok := command(m.Text, a.botUsername); ok {
+	name, args, isCmd := command(m.Text, a.botUsername)
+	if isCmd && name == "start" {
+		a.send(ctx, m.Chat.ID, 0, a.greeting(), false)
+		return
+	}
+	if a.pluginPrivate(ctx, m) {
+		return
+	}
+	if isCmd {
 		switch name {
-		case "start":
-			a.send(ctx, m.Chat.ID, 0, a.greeting(), false)
-			return
 		case "stats", "groupstats", "topplayers", "live":
 			a.statsCommand(ctx, m, name, args, a.werewolfGroup(), 0)
 			return

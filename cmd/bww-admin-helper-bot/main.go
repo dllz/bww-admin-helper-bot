@@ -20,6 +20,7 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/config"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/checkgames"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugins/topgifs"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
@@ -150,6 +151,7 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 // available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
 var available = map[string]func() plugin.Plugin{
 	"checkgames": checkgames.New,
+	"topgifs":    topgifs.New,
 }
 
 func enablePlugins(a *app.App, names []string) error {

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/go-telegram/bot/models"
+
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 )
 
@@ -59,6 +61,32 @@ func TestPluginCommandsAreRouted(t *testing.T) {
 	}
 	if len(e.app.PluginBotCommands()) != 2 {
 		t.Fatal("plugin commands not listed")
+	}
+}
+
+type privatePlugin struct{ testPlugin }
+
+func (p *privatePlugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
+	if m.Text == "mine" {
+		_ = p.h.SendPrivate(ctx, m.From.ID, "got it")
+		return true
+	}
+	return false
+}
+
+func TestPluginSeesPrivateMessagesFirst(t *testing.T) {
+	e := newEnv(t, false)
+	p := &privatePlugin{}
+	if err := e.app.EnablePlugins(p); err != nil {
+		t.Fatal(err)
+	}
+	e.handle(dm(10, "mine"))
+	if len(e.tg.copies) != 0 || e.tg.lastSend() != "got it" || e.tg.sends[len(e.tg.sends)-1].ChatID != ann.ID {
+		t.Fatal("plugin should have handled the message instead of the relay")
+	}
+	e.handle(dm(11, "not mine"))
+	if len(e.tg.copies) != 1 {
+		t.Fatal("other messages must still be relayed")
 	}
 }
 

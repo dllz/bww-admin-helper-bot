@@ -58,6 +58,17 @@ the small interface in `internal/plugin`.
     (or General). If the stats API is down at report time, the report waits until it's back.
   - `/checks` lists running checks, `/cancelcheck [user id]` stops one, and `/setcheckgames <n>` (admins) sets the default.
   - Games are counted across all groups, since the API gives a per-player total.
+- `topgifs`: each week's top 3 players may choose a personal GIF.
+  - Every week (Monday 00:00 UTC by default; `/settopgifs <day> <hour>`), the bot takes the top 3
+    of the group set with `/setgroup` and DMs each one who has started the bot. The DM explains the
+    format: the hash comes from @blackwerewolfgifs, and the purposes from the Werewolf bot's `/addgif`
+    help. The bot keeps no list of its own, so it never goes out of date. A player who sends the GIF
+    itself gets the format explained.
+  - The player replies `<Purpose> <GifHash>`. Admins then get a ready command:
+    `/addgif <Purpose> <GifHash> <UserID>`, in General or the topic set with `/settopgifhere`.
+  - Players who haven't started the bot are listed, so admins can nudge them, then use `/topgifsnow`.
+  - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
+  - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
 
 **Settings** (support-group admins, stored in the database)
 - `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.

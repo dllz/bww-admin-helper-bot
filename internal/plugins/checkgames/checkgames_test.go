@@ -65,6 +65,7 @@ func (s *fakeStats) PlayerStats(context.Context, int64) (*bww.PlayerStats, error
 func (s *fakeStats) Player(context.Context, int64) (*bww.Player, error) {
 	return &bww.Player{Name: "Nuel"}, nil
 }
+func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) { return nil, nil }
 
 type post struct {
 	thread int
@@ -88,6 +89,8 @@ func (h *fakeHost) Post(_ context.Context, thread int, text string) error {
 	return nil
 }
 func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error) { return nil, nil }
+func (h *fakeHost) SendPrivate(context.Context, int64, string) error            { return nil }
+func (h *fakeHost) WerewolfGroup() int64                                        { return 0 }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
 	return h.tickets[id], nil
 }

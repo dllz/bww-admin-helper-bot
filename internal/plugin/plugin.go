@@ -7,6 +7,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -54,7 +55,17 @@ type Ticket struct {
 type Stats interface {
 	PlayerStats(ctx context.Context, userID int64) (*bww.PlayerStats, error)
 	Player(ctx context.Context, userID int64) (*bww.Player, error)
+	Group(ctx context.Context, chatID int64) (*bww.Group, error)
 }
+
+// PrivateHandler is implemented by plugins that want to see private messages to the bot
+// before they are relayed to the user's ticket. Return true to stop the relay.
+type PrivateHandler interface {
+	HandlePrivate(ctx context.Context, m *models.Message) bool
+}
+
+// ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
+var ErrCannotMessage = errors.New("the user hasn't started the bot or has blocked it")
 
 // KV is a plugin's private key/value store.
 type KV interface {
@@ -71,6 +82,10 @@ type Host interface {
 	Reply(ctx context.Context, m *models.Message, text string)
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
 	Post(ctx context.Context, threadID int, text string) error
+	// SendPrivate sends an HTML message to a user's private chat with the bot.
+	SendPrivate(ctx context.Context, userID int64, text string) error
+	// WerewolfGroup is the group set with /setgroup (0 if not set).
+	WerewolfGroup() int64
 	TicketByThread(ctx context.Context, threadID int) (*Ticket, error)
 	TicketByUser(ctx context.Context, userID int64) (*Ticket, error)
 	// Stats is nil when the stats API isn't configured.
