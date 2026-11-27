@@ -105,7 +105,7 @@ Images are built for **linux/amd64**.
 
 **Ticket topics (staff):** `/close`, `/ban [reason]`, `/unban`, `/refresh` (reload the player card), `/info`, `/stats`, `/link [user id]`
 
-**Anywhere in the support group (staff):** `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`
+**Anywhere in the support group (staff):** `/ping`, `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`
 
 **Settings (support-group admins):** `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
 

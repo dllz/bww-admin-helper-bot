@@ -154,6 +154,7 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.L
 		{Command: "setgroup", Description: "Set your Werewolf group: /setgroup <id>"},
 		{Command: "setgreeting", Description: "Set the /start message"},
 		{Command: "setautoreply", Description: "Set the new-ticket auto-reply, or off"},
+		{Command: "ping", Description: "Check the bot is running"},
 		{Command: "help", Description: "Staff commands"},
 	}
 	staff = append(staff, public...)

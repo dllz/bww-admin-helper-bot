@@ -41,6 +41,8 @@ type App struct {
 	setMu sync.RWMutex
 	set   settings
 
+	startedAt time.Time
+
 	// background runs work that must not hold up the relay (card refreshes).
 	// Tests replace it to run inline.
 	background func(func())
@@ -49,7 +51,7 @@ type App struct {
 
 // New wires an App. stats may be nil.
 func New(tg Telegram, st *store.Store, stats Stats, cfg config.Config, botUsername string, log *slog.Logger) *App {
-	a := &App{tg: tg, st: st, stats: stats, cfg: cfg, botUsername: botUsername, log: log, now: time.Now}
+	a := &App{tg: tg, st: st, stats: stats, cfg: cfg, botUsername: botUsername, log: log, now: time.Now, startedAt: time.Now()}
 	a.background = func(f func()) {
 		a.bgWG.Add(1)
 		go func() { defer a.bgWG.Done(); f() }()

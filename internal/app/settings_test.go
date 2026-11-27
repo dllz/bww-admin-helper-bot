@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot/models"
 )
@@ -35,6 +36,18 @@ func TestSettingsCommands(t *testing.T) {
 	e.handle(inGeneral(7, "/setgroup nope"))
 	if !strings.Contains(e.tg.lastSend(), "Usage") {
 		t.Fatalf("bad id: %q", e.tg.lastSend())
+	}
+}
+
+func TestPing(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.startedAt = e.app.now().Add(-(26*time.Hour + 5*time.Minute))
+	e.handle(inGeneral(1, "/ping"))
+	if s := e.tg.lastSend(); !strings.Contains(s, "Pong") || !strings.Contains(s, "1d 2h") || !strings.Contains(s, "stats on") {
+		t.Fatalf("ping: %q", s)
+	}
+	if e.tg.sends[len(e.tg.sends)-1].MessageThreadID != 0 {
+		t.Fatal("ping in General should answer in General")
 	}
 }
 

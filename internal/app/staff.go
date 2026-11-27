@@ -6,6 +6,7 @@ import (
 	"html"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -25,6 +26,7 @@ In a ticket topic:
 /link [user id]: link this topic to a user (for topics made by Livegram)
 
 Anywhere in this group:
+/ping: check the bot is running
 /ban &lt;id&gt; [reason], /unban &lt;id&gt;: by Telegram ID, no ticket needed
 /banned: list bans
 /tickets: ticket counts
@@ -91,6 +93,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 	switch name {
 	case "help", "start":
 		a.reply(ctx, m, staffHelp, true)
+	case "ping":
+		a.reply(ctx, m, a.pingText(), false)
 	case "close":
 		if needTicket() {
 			a.closeTicket(ctx, m, t)
@@ -130,6 +134,32 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 			target = t.UserID
 		}
 		a.statsCommand(ctx, m, name, args, a.werewolfGroup(), target)
+	}
+}
+
+func (a *App) pingText() string {
+	up := a.now().Sub(a.startedAt).Round(time.Minute)
+	stats := "off"
+	if a.stats != nil {
+		stats = "on"
+		if a.werewolfGroup() == 0 {
+			stats += " (no group set: /setgroup)"
+		}
+	}
+	return fmt.Sprintf("🏓 Pong! Up %s · stats %s", formatUptime(up), stats)
+}
+
+func formatUptime(d time.Duration) string {
+	days := int(d.Hours()) / 24
+	h := int(d.Hours()) % 24
+	m := int(d.Minutes()) % 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd %dh", days, h)
+	case h > 0:
+		return fmt.Sprintf("%dh %dm", h, m)
+	default:
+		return fmt.Sprintf("%dm", m)
 	}
 }
 
