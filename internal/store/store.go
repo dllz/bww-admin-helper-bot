@@ -47,6 +47,11 @@ var migrations = []string{
 		name      TEXT NOT NULL,
 		seen_at   INTEGER NOT NULL
 	);`,
+	// Settings changed from inside Telegram (/setgroup, /setgreeting, ...).
+	`CREATE TABLE settings (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);`,
 }
 
 // Ticket is a user who has written to the bot, and their topic.
@@ -164,6 +169,35 @@ func (s *Store) TicketByThread(ctx context.Context, threadID int) (*Ticket, erro
 		return nil, nil
 	}
 	return scanTicket(s.db.QueryRowContext(ctx, "SELECT "+ticketCols+" FROM users WHERE thread_id = ?", threadID))
+}
+
+// Settings returns every stored setting.
+func (s *Store) Settings(ctx context.Context) (map[string]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT key, value FROM settings")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]string{}
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+// SetSetting stores a setting; an empty value removes it.
+func (s *Store) SetSetting(ctx context.Context, key, value string) error {
+	if value == "" {
+		_, err := s.db.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", key)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		"INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, value)
+	return err
 }
 
 // SaveTopic records (or renames) a topic seen in the support group.

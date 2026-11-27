@@ -125,6 +125,12 @@ func (a *App) unlinkedTopicMessage(ctx context.Context, m *models.Message) *stor
 	if u == nil {
 		name, _ := a.st.TopicName(ctx, m.MessageThreadID)
 		p := parseTopicName(name)
+		// The topic is named after someone who already writes to this bot but has no topic: link it.
+		if known, _ := a.st.TicketByUsername(ctx, p.Username); known != nil && known.ThreadID == 0 {
+			if t, err := a.adoptTopic(ctx, known, m.MessageThreadID); err == nil {
+				return t
+			}
+		}
 		looksLikeTicket := p.Username != "" || p.UserID != 0 || hidden != ""
 		if _, done := a.hinted.LoadOrStore(m.MessageThreadID, true); looksLikeTicket && !done {
 			text := "ℹ️ This topic isn't linked to a user yet, so messages here aren't delivered. " +

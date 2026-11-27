@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -20,6 +21,7 @@ type Telegram interface {
 	CloseForumTopic(ctx context.Context, p *bot.CloseForumTopicParams) (bool, error)
 	ReopenForumTopic(ctx context.Context, p *bot.ReopenForumTopicParams) (bool, error)
 	PinChatMessage(ctx context.Context, p *bot.PinChatMessageParams) (bool, error)
+	GetChatMember(ctx context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error)
 }
 
 // withRetry runs a Telegram call, waiting out flood control (HTTP 429) up to twice.
@@ -74,7 +76,10 @@ func command(text, botUsername string) (name, args string, ok bool) {
 	if !strings.HasPrefix(text, "/") {
 		return "", "", false
 	}
-	head, rest, _ := strings.Cut(text[1:], " ")
+	head, rest := text[1:], ""
+	if i := strings.IndexFunc(head, unicode.IsSpace); i >= 0 {
+		head, rest = head[:i], head[i+1:]
+	}
 	name, target, addressed := strings.Cut(head, "@")
 	if addressed && !strings.EqualFold(target, botUsername) {
 		return "", "", false

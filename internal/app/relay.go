@@ -78,8 +78,8 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 	if err := a.st.Link(ctx, user.ID, m.ID, topicMsg); err != nil {
 		a.log.Error("link", "err", err)
 	}
-	if fresh && a.cfg.AutoReply != "" {
-		a.send(ctx, m.Chat.ID, 0, a.cfg.AutoReply, false)
+	if reply := a.autoReply(); fresh && reply != "" {
+		a.send(ctx, m.Chat.ID, 0, reply, false)
 	}
 }
 
@@ -163,7 +163,7 @@ func (a *App) refreshCardLater(userID int64) {
 		return
 	}
 	a.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*a.cfg.APITimeout+5*time.Second)
 		defer cancel()
 		a.refreshCard(ctx, userID)
 	})
@@ -177,7 +177,7 @@ func (a *App) refreshCard(ctx context.Context, userID int64) bool {
 	}
 	stats := format.CardStats{Enabled: a.stats != nil}
 	if a.stats != nil {
-		stats.Summary, stats.Err = a.stats.PlayerSummary(ctx, userID, a.cfg.BWWGroupID)
+		stats.Summary, stats.Err = a.stats.PlayerSummary(ctx, userID, a.werewolfGroup())
 		if stats.Err != nil {
 			a.log.Warn("stats for card", "user", userID, "err", stats.Err)
 		}

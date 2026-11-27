@@ -46,7 +46,8 @@ func run() error {
 	}
 	st, err := store.Open(ctx, cfg.DBPath)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return fmt.Errorf("open database %s: %w (if this is a permission error: the container runs as uid 65532, "+
+			"so chown the mounted /data folder to 65532:65532, or run the container with --user matching the folder's owner)", cfg.DBPath, err)
 	}
 	defer st.Close()
 
@@ -77,7 +78,18 @@ func run() error {
 	if err := checkSupportChat(ctx, b, cfg.SupportChatID, me.ID); err != nil {
 		return err
 	}
+	// Another service (e.g. Livegram) may have set a webhook; polling doesn't work while one is set.
+	// Pending updates are kept so messages sent during the switch aren't lost.
+	if info, err := b.GetWebhookInfo(ctx); err == nil && info.URL != "" {
+		log.Info("removing existing webhook so this bot can poll", "pending_updates", info.PendingUpdateCount)
+		if _, err := b.DeleteWebhook(ctx, &bot.DeleteWebhookParams{}); err != nil {
+			return fmt.Errorf("delete webhook: %w", err)
+		}
+	}
 	a = app.New(b, st, stats, cfg, me.Username, log)
+	if err := a.LoadSettings(ctx); err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
 	setCommands(ctx, b, cfg, log)
 
 	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "stats", cfg.StatsEnabled())
@@ -138,6 +150,10 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, log *slog.L
 		{Command: "info", Description: "Who this ticket belongs to"},
 		{Command: "link", Description: "Link this topic to a user: /link [id]"},
 		{Command: "tickets", Description: "Ticket counts"},
+		{Command: "settings", Description: "Show settings"},
+		{Command: "setgroup", Description: "Set your Werewolf group: /setgroup <id>"},
+		{Command: "setgreeting", Description: "Set the /start message"},
+		{Command: "setautoreply", Description: "Set the new-ticket auto-reply, or off"},
 		{Command: "help", Description: "Staff commands"},
 	}
 	staff = append(staff, public...)

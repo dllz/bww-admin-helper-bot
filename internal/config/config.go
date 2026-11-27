@@ -9,22 +9,17 @@ import (
 	"time"
 )
 
-const DefaultGreeting = "Hi! 👋 Send your message here and the group's admins will get back to you as soon as they can."
-
 // Config holds every setting. Only BotToken and SupportChatID are required.
 type Config struct {
 	BotToken       string
 	SupportChatID  int64
 	DBPath         string
 	TelegramAPIURL string
-	Greeting       string
-	AutoReply      string
 	NotePrefix     string
 	LogLevel       string
 
 	BWWAPIURL     string            // empty disables stats
 	BWWHeaders    map[string]string // auth headers sent with every API request
-	BWWGroupID    int64             // Werewolf group used for top players and stats in the support group / DMs
 	StatsCacheTTL time.Duration
 	APITimeout    time.Duration
 }
@@ -44,8 +39,6 @@ func Load(getenv func(string) string) (Config, error) {
 		BotToken:       get("BOT_TOKEN", ""),
 		DBPath:         get("DB_PATH", "data/bot.db"),
 		TelegramAPIURL: strings.TrimRight(get("TELEGRAM_API_URL", ""), "/"),
-		Greeting:       get("GREETING", DefaultGreeting),
-		AutoReply:      get("AUTO_REPLY", ""),
 		NotePrefix:     get("NOTE_PREFIX", "//"),
 		LogLevel:       strings.ToUpper(get("LOG_LEVEL", "INFO")),
 		BWWAPIURL:      strings.TrimRight(get("BWW_API_URL", ""), "/"),
@@ -57,9 +50,6 @@ func Load(getenv func(string) string) (Config, error) {
 	var err error
 	if c.SupportChatID, err = parseInt(get("SUPPORT_CHAT_ID", ""), true); err != nil {
 		errs = append(errs, fmt.Errorf("SUPPORT_CHAT_ID: %w", err))
-	}
-	if c.BWWGroupID, err = parseInt(get("BWW_GROUP_ID", ""), false); err != nil {
-		errs = append(errs, fmt.Errorf("BWW_GROUP_ID: %w", err))
 	}
 	if c.BWWHeaders, err = ParseHeaders(getenv("BWW_API_HEADERS")); err != nil {
 		errs = append(errs, fmt.Errorf("BWW_API_HEADERS: %w", err))

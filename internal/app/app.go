@@ -38,6 +38,9 @@ type App struct {
 	locks  sync.Map // user id -> *sync.Mutex; serialises topic creation per user
 	hinted sync.Map // thread id -> true once the "topic not linked" hint was posted
 
+	setMu sync.RWMutex
+	set   settings
+
 	// background runs work that must not hold up the relay (card refreshes).
 	// Tests replace it to run inline.
 	background func(func())
@@ -114,10 +117,10 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 	if name, args, ok := command(m.Text, a.botUsername); ok {
 		switch name {
 		case "start":
-			a.send(ctx, m.Chat.ID, 0, a.cfg.Greeting, false)
+			a.send(ctx, m.Chat.ID, 0, a.greeting(), false)
 			return
 		case "stats", "groupstats", "topplayers", "live":
-			a.statsCommand(ctx, m, name, args, a.cfg.BWWGroupID, 0)
+			a.statsCommand(ctx, m, name, args, a.werewolfGroup(), 0)
 			return
 		}
 	}

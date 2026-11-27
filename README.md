@@ -39,6 +39,11 @@ Run this bot with the same bot token and point it at the same group. Existing to
 The Bot API can't list a group's topics, so there's no one-shot import. Topics that never
 come up again simply stay as they are. Livegram's bans are not imported.
 
+**Settings** (support-group admins, stored in the database)
+- `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.
+- `/setgreeting <text>`: the reply to /start. `/setautoreply <text>`: sent once when a new ticket opens (`off` to disable).
+- `/settings`: show everything.
+
 **Bans**
 - `/ban [reason]` and `/unban` inside a ticket topic.
 - `/ban <id> [reason]` and `/unban <id>` anywhere in the support group, General
@@ -57,7 +62,7 @@ come up again simply stay as they are. Livegram's bans are not imported.
 The API takes an `X-API-Key` header. To try the client against your own API and group:
 `BWW_LIVE_API_URL=<api url> BWW_LIVE_GROUP=<group id> BWW_LIVE_PLAYER=<user id> go test -run Live -v ./internal/format`
 
-In the support group and in private chats these report on `BWW_GROUP_ID`.
+In the support group and in private chats these report on the Werewolf group set with `/setgroup`.
 
 **If the stats API is down, nothing breaks.** Messages are relayed first, and stats are
 fetched afterwards with a short timeout. The card then shows just the ID and
@@ -72,7 +77,11 @@ failures the bot stops calling the API for a minute.
 4. Find the group's ID (it starts with `-100`). For example, forward a message from the
    group to [@RawDataBot](https://t.me/RawDataBot).
 5. Copy [`.env.example`](.env.example) to `.env` and fill in `BOT_TOKEN` and
-   `SUPPORT_CHAT_ID`, plus the `BWW_*` settings if you want stats.
+   `SUPPORT_CHAT_ID`, plus `BWW_API_URL` and `BWW_API_HEADERS` if you want stats.
+6. Start the bot, then in the support group's General topic (as an admin):
+   - `/setgroup <your Werewolf group id>`
+   - optionally `/setgreeting <text>` and `/setautoreply <text>`
+   - `/settings` shows the current values.
 
 At startup the bot checks that the support group has Topics on and that the bot has the
 rights it needs. If not, it exits and says what's missing.
@@ -91,7 +100,11 @@ To build it yourself: `docker build -t bww-admin-helper-bot .`
 
 The image is about 15 MB and has no shell (distroless, runs as non-root). Everything
 the bot remembers lives in one SQLite file, `/data/bot.db`. Keep the volume and back up
-that file.
+that file. The container runs as uid 65532, so a host folder mounted at `/data` must be
+writable by it (`chown 65532:65532 <folder>`), or run it with `--user` set to the folder's owner.
+
+If the bot token was used by Livegram or another webhook-based service, disconnect it there
+first. At startup the bot removes any leftover webhook and keeps the pending messages.
 
 Building on an Apple Silicon Mac for an x86 server: `docker buildx build --platform linux/amd64 -t … .`
 

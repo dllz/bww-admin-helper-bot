@@ -133,6 +133,19 @@ func TestTopicsAndClaim(t *testing.T) {
 	}
 }
 
+func TestSettings(t *testing.T) {
+	ctx := context.Background()
+	s := open(t)
+	must(t, s.SetSetting(ctx, "a", "1"))
+	must(t, s.SetSetting(ctx, "a", "2"))
+	must(t, s.SetSetting(ctx, "b", "x"))
+	must(t, s.SetSetting(ctx, "b", ""))
+	m, err := s.Settings(ctx)
+	if err != nil || len(m) != 1 || m["a"] != "2" {
+		t.Fatalf("settings: %v %v", m, err)
+	}
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {

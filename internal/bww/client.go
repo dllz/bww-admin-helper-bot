@@ -85,6 +85,11 @@ func New(opt Options) *Client {
 
 // get fetches path and decodes JSON into out. found=false means 404.
 func (c *Client) get(ctx context.Context, path string, out any) (found bool, err error) {
+	return c.getTTL(ctx, path, c.opt.CacheTTL, out)
+}
+
+// getTTL is get with its own cache lifetime.
+func (c *Client) getTTL(ctx context.Context, path string, ttl time.Duration, out any) (found bool, err error) {
 	now := c.opt.Now()
 	c.mu.Lock()
 	entry, hit := c.cache[path]
@@ -125,7 +130,7 @@ func (c *Client) get(ctx context.Context, path string, out any) (found bool, err
 	if notFound {
 		body = nil
 	}
-	c.cache[path] = cacheEntry{expires: now.Add(c.opt.CacheTTL), body: body}
+	c.cache[path] = cacheEntry{expires: now.Add(ttl), body: body}
 	c.prune(now)
 	return decode(body, out)
 }
@@ -343,7 +348,8 @@ func (c *Client) Player(ctx context.Context, userID int64) (*Player, error) {
 // LiveGame returns the running game, or nil when none is running.
 func (c *Client) LiveGame(ctx context.Context, chatID int64) (*LiveGame, error) {
 	var g LiveGame
-	found, err := c.get(ctx, "/game/group/"+id(chatID)+"/live", &g)
+	ttl := min(c.opt.CacheTTL, 30*time.Second) // a running game changes quickly
+	found, err := c.getTTL(ctx, "/game/group/"+id(chatID)+"/live", ttl, &g)
 	if err != nil || !found || (len(g.Players) == 0 && g.GamePhase == "") {
 		return nil, err
 	}

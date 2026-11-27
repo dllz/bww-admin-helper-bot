@@ -23,19 +23,20 @@ const support = int64(-1009)
 
 // fakeTG records calls. copyErr / sendErr let a test inject failures for the next call(s).
 type fakeTG struct {
-	mu       sync.Mutex
-	nextID   int
-	threads  int
-	copies   []*bot.CopyMessageParams
-	sends    []*bot.SendMessageParams
-	edits    []*bot.EditMessageTextParams
-	captions []*bot.EditMessageCaptionParams
-	topics   []*bot.CreateForumTopicParams
-	closed   []int
-	reopened []int
-	pins     []int
-	copyErr  []error
-	reopenEr error
+	mu        sync.Mutex
+	nextID    int
+	threads   int
+	copies    []*bot.CopyMessageParams
+	sends     []*bot.SendMessageParams
+	edits     []*bot.EditMessageTextParams
+	captions  []*bot.EditMessageCaptionParams
+	topics    []*bot.CreateForumTopicParams
+	closed    []int
+	reopened  []int
+	pins      []int
+	copyErr   []error
+	reopenEr  error
+	nonAdmins map[int64]bool
 }
 
 func (f *fakeTG) id() int { f.nextID++; return 1000 + f.nextID }
@@ -98,6 +99,13 @@ func (f *fakeTG) PinChatMessage(_ context.Context, p *bot.PinChatMessageParams) 
 	return true, nil
 }
 
+func (f *fakeTG) GetChatMember(_ context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error) {
+	if f.nonAdmins[p.UserID] {
+		return &models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{}}, nil
+	}
+	return &models.ChatMember{Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{}}, nil
+}
+
 func (f *fakeTG) lastSend() string {
 	if len(f.sends) == 0 {
 		return ""
@@ -149,7 +157,7 @@ func newEnv(t *testing.T, withStats bool) *env {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	tg := &fakeTG{}
-	cfg := config.Config{SupportChatID: support, NotePrefix: "//", Greeting: "hi", BWWGroupID: -1001}
+	cfg := config.Config{SupportChatID: support, NotePrefix: "//"}
 	e := &env{tg: tg, st: st}
 	var stats Stats
 	if withStats {
@@ -159,6 +167,12 @@ func newEnv(t *testing.T, withStats bool) *env {
 	}
 	e.app = New(tg, st, stats, cfg, "helperbot", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e.app.background = func(f func()) { f() }
+	if err := st.SetSetting(context.Background(), keyWerewolfGroup, "-1001"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.LoadSettings(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 

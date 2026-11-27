@@ -87,6 +87,22 @@ func TestStaffReplyToForwardAdoptsTopic(t *testing.T) {
 	}
 }
 
+func TestPlainStaffMessageLinksKnownUsername(t *testing.T) {
+	e := newEnv(t, false)
+	ctx := context.Background()
+	// Ann is known (e.g. linked once, then her topic was unlinked) but has no topic now.
+	if _, err := e.st.UpsertUser(ctx, ann.ID, "Ann", "ann_w", ""); err != nil {
+		t.Fatal(err)
+	}
+	e.handle(oldTopicMsg(90, 900, "🟢 Ann | @ann_w", "it's safe until you share it"))
+	if tk := ticket(t, e); tk.ThreadID != 90 {
+		t.Fatalf("not linked by username: %+v", tk)
+	}
+	if c := e.tg.copies[len(e.tg.copies)-1]; c.ChatID != ann.ID || c.MessageID != 900 {
+		t.Fatalf("plain staff message not delivered: %+v", c)
+	}
+}
+
 func TestHiddenForwardExplains(t *testing.T) {
 	e := newEnv(t, false)
 	r := inTopic(61, 900, "hello?")

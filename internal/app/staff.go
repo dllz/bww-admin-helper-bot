@@ -27,7 +27,13 @@ In a ticket topic:
 Anywhere in this group:
 /ban &lt;id&gt; [reason], /unban &lt;id&gt;: by Telegram ID, no ticket needed
 /banned: list bans
-/tickets: ticket counts`
+/tickets: ticket counts
+
+Settings (admins):
+/settings: show settings
+/setgroup &lt;id&gt;: your Werewolf group (top players, /groupstats here)
+/setgreeting &lt;text&gt;: the /start message
+/setautoreply &lt;text&gt; | off: sent when a new ticket opens`
 
 // onSupport handles everything posted in the support group.
 func (a *App) onSupport(ctx context.Context, m *models.Message) {
@@ -93,6 +99,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		a.ban(ctx, m, t, args)
 	case "unban":
 		a.unban(ctx, m, t, args)
+	case "settings", "setgroup", "setgreeting", "setautoreply":
+		a.settingsCommand(ctx, m, name, args)
 	case "link":
 		a.link(ctx, m, t, args)
 	case "banned":
@@ -121,7 +129,7 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		if t != nil && name == "stats" && args == "" {
 			target = t.UserID
 		}
-		a.statsCommand(ctx, m, name, args, a.cfg.BWWGroupID, target)
+		a.statsCommand(ctx, m, name, args, a.werewolfGroup(), target)
 	}
 }
 
