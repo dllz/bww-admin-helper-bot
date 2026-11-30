@@ -22,6 +22,7 @@ import (
 
 	"github.com/go-telegram/bot/models"
 
+	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 )
 
@@ -80,8 +81,8 @@ func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{
 		{Name: "topgifs", Description: "This week's top players and their GIF choices", Handle: p.cmdStatus,
 			Help: "/topgifs: this week's top players and their GIF choices"},
-		{Name: "topgifsnow", Description: "Invite the current top 3 now", AdminOnly: true, Handle: p.cmdNow,
-			Help: "/topgifsnow: invite the current top 3 now (admins)"},
+		{Name: "topgifsnow", Description: "Invite the top 3 now, or one player (in their ticket / by ID)", AdminOnly: true, Handle: p.cmdNow,
+			Help: "/topgifsnow [user id]: in a player's ticket or with an ID, invite just that top player; in General, the whole top 3 (admins)"},
 		{Name: "settopgifs", Description: "When top players are picked: /settopgifs <day> <hour UTC>", AdminOnly: true, Handle: p.cmdSchedule,
 			Help: "/settopgifs &lt;day&gt; &lt;hour UTC&gt;: when each week's top players are picked (admins)"},
 		{Name: "settopgifhere", Description: "Post GIF requests in this topic", AdminOnly: true, Handle: p.cmdHere,
@@ -182,20 +183,11 @@ func (p *Plugin) startRound(ctx context.Context, round string) error {
 	}
 	lines := []string{"🏆 <b>Top players this week</b> in " + html.EscapeString(g.Name) + ": they may choose a GIF."}
 	for i, tp := range top {
-		inv := &Invite{Round: round, UserID: tp.Player.TelegramID, Name: tp.Player.Name, Rank: i + 1, Games: tp.Games}
-		err := p.h.SendPrivate(ctx, inv.UserID, inviteText(inv, g.Name))
-		inv.Reachable = err == nil
-		if err != nil && !errors.Is(err, plugin.ErrCannotMessage) {
-			p.h.Log().Warn("invite top player", "user", inv.UserID, "err", err)
-		}
-		if err := p.save(ctx, inv); err != nil {
+		inv, err := p.inviteOne(ctx, round, i+1, tp, g.Name)
+		if err != nil {
 			return err
 		}
-		state := "invited ✅"
-		if !inv.Reachable {
-			state = "hasn't started the bot ❌ (ask them to message the bot, then use /topgifsnow)"
-		}
-		lines = append(lines, fmt.Sprintf("#%d %s (%d games): %s", inv.Rank, mention(inv.UserID, inv.Name), inv.Games, state))
+		lines = append(lines, inviteLine(inv))
 	}
 	if len(top) == 0 {
 		lines = append(lines, "No top players this week.")
@@ -205,6 +197,25 @@ func (p *Plugin) startRound(ctx context.Context, round string) error {
 	}
 	_ = p.h.Post(ctx, p.thread(ctx), strings.Join(lines, "\n"))
 	return nil
+}
+
+// inviteOne DMs one top player and saves their invitation.
+func (p *Plugin) inviteOne(ctx context.Context, round string, rank int, tp bww.TopPlayer, group string) (*Invite, error) {
+	inv := &Invite{Round: round, UserID: tp.Player.TelegramID, Name: tp.Player.Name, Rank: rank, Games: tp.Games}
+	err := p.h.SendPrivate(ctx, inv.UserID, inviteText(inv, group))
+	inv.Reachable = err == nil
+	if err != nil && !errors.Is(err, plugin.ErrCannotMessage) {
+		p.h.Log().Warn("invite top player", "user", inv.UserID, "err", err)
+	}
+	return inv, p.save(ctx, inv)
+}
+
+func inviteLine(inv *Invite) string {
+	state := "invited ✅"
+	if !inv.Reachable {
+		state = "hasn't started the bot ❌ (ask them to message the bot, then use /topgifsnow in their ticket)"
+	}
+	return fmt.Sprintf("#%d %s (%d games): %s", inv.Rank, mention(inv.UserID, inv.Name), inv.Games, state)
 }
 
 func inviteText(inv *Invite, group string) string {
@@ -417,12 +428,59 @@ func (p *Plugin) cmdStatus(ctx context.Context, c *plugin.Call) {
 	p.h.Reply(ctx, c.Msg, strings.Join(lines, "\n"))
 }
 
+// cmdNow invites one player (in their ticket, or /topgifsnow <user id>) or, in General, runs the whole round.
 func (p *Plugin) cmdNow(ctx context.Context, c *plugin.Call) {
 	day, hour := p.schedule(ctx)
 	round := roundStart(p.h.Now(), day, hour).Format(time.RFC3339)
+	var userID int64
+	if f := strings.Fields(c.Args); len(f) > 0 {
+		id, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			p.h.Reply(ctx, c.Msg, "Usage: /topgifsnow in a player's ticket, /topgifsnow &lt;user id&gt;, or /topgifsnow in General for the whole top 3.")
+			return
+		}
+		userID = id
+	} else if c.Ticket != nil {
+		userID = c.Ticket.UserID
+	}
+	if userID != 0 {
+		p.h.Reply(ctx, c.Msg, p.inviteUser(ctx, round, userID))
+		return
+	}
 	if err := p.startRound(ctx, round); err != nil {
 		p.h.Reply(ctx, c.Msg, "⚠️ Could not pick the top players: "+html.EscapeString(err.Error()))
 	}
+}
+
+// inviteUser (re)invites one player if they're in the current top players and haven't claimed their GIF.
+func (p *Plugin) inviteUser(ctx context.Context, round string, userID int64) string {
+	stats, gid := p.h.Stats(), p.h.WerewolfGroup()
+	if stats == nil || gid == 0 {
+		return "⚠️ Needs the stats API and /setgroup."
+	}
+	g, err := stats.Group(ctx, gid)
+	if err != nil || g == nil {
+		return "⚠️ Could not read the group's top players, try again later."
+	}
+	top := g.SortedTop()
+	for i, tp := range top {
+		if i >= topN {
+			break
+		}
+		if tp.Player.TelegramID != userID {
+			continue
+		}
+		if old := p.invite(ctx, userID); old != nil && old.Hash != "" {
+			return fmt.Sprintf("%s already chose their GIF this week (%s).", mention(userID, old.Name), html.EscapeString(old.Purpose))
+		}
+		inv, err := p.inviteOne(ctx, round, i+1, tp, g.Name)
+		if err != nil {
+			p.h.Log().Error("save invite", "err", err)
+			return "⚠️ Could not save the invitation."
+		}
+		return inviteLine(inv)
+	}
+	return fmt.Sprintf("<code>%d</code> isn't in this week's top %d.", userID, topN)
 }
 
 var weekdays = map[string]time.Weekday{

@@ -71,7 +71,8 @@ the small interface in `internal/plugin`.
     with a **✅ Mark done** button (admins only). Pressing it shows who did it and tells the player.
     After that their messages are ordinary ones again.
   - Messages the bot sends players privately also show up in their ticket, so staff can follow along.
-  - Players who haven't started the bot are listed, so admins can nudge them, then use `/topgifsnow`.
+  - Players who haven't started the bot are listed, so admins can nudge them. `/topgifsnow` in a player's
+    ticket (or `/topgifsnow <user id>`) then invites just that player; in General it reruns the whole top 3.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
 

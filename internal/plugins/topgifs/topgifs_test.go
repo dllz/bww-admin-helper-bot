@@ -325,3 +325,39 @@ func TestPlayerSendsGifAndAdminMarksDone(t *testing.T) {
 		t.Fatal("re-invited player's GIF should be handled again")
 	}
 }
+
+func TestInviteOnePlayer(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	h.unreach[3] = true
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}}) // whole round: AIZEN (3) can't be reached
+	if len(h.dms[2]) != 1 || len(h.dms[4]) != 1 || len(h.dms[3]) != 0 {
+		t.Fatalf("round: %v", h.dms)
+	}
+	h.unreach[3] = false
+
+	// In AIZEN's ticket: only AIZEN is invited.
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Ticket: &plugin.Ticket{UserID: 3}})
+	if len(h.dms[3]) != 1 || len(h.dms[2]) != 1 || len(h.dms[4]) != 1 || !strings.Contains(last(h.replies), "#1") ||
+		!strings.Contains(last(h.replies), "invited ✅") {
+		t.Fatalf("one player: %v / %q", h.dms, last(h.replies))
+	}
+	if inv := p.invite(ctx, 2); inv == nil {
+		t.Fatal("other invitations must be kept")
+	}
+
+	// By ID; not a top player; already claimed.
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "1"})
+	if !strings.Contains(last(h.replies), "isn't in this week's top 3") {
+		t.Fatalf("not top: %q", last(h.replies))
+	}
+	p.HandlePrivate(ctx, dm(4, "StartGame CgADBAADXgADUTNMUuHiHcI7QL00Ag"))
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "4"})
+	if !strings.Contains(last(h.replies), "already chose") || len(h.dms[4]) != 2 {
+		t.Fatalf("claimed: %q %v", last(h.replies), h.dms[4])
+	}
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "abc"})
+	if !strings.Contains(last(h.replies), "Usage") {
+		t.Fatal("bad id")
+	}
+}
