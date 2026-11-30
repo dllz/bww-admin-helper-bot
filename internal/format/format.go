@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/language"
+	"golang.org/x/text/language/display"
+
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 )
 
@@ -64,6 +67,22 @@ type CardStats struct {
 	Err     error
 }
 
+var languageNames = display.English.Languages()
+
+// LanguageName turns a language code like "ru" or "pt-br" into "Russian (ru)".
+// Anything it can't read, such as a name the API already spelled out, comes back unchanged.
+func LanguageName(code string) string {
+	tag, err := language.Parse(code)
+	if err != nil {
+		return code
+	}
+	name := languageNames.Name(tag)
+	if name == "" {
+		return code
+	}
+	return name + " (" + code + ")"
+}
+
 // Card is the pinned message at the top of every ticket topic.
 func Card(u CardUser, s CardStats, notePrefix string, at time.Time) string {
 	var b strings.Builder
@@ -74,7 +93,7 @@ func Card(u CardUser, s CardStats, notePrefix string, at time.Time) string {
 		fmt.Fprintf(&b, "🔗 @%s\n", esc(u.Username))
 	}
 	if u.Language != "" {
-		fmt.Fprintf(&b, "🌐 %s\n", esc(u.Language))
+		fmt.Fprintf(&b, "🌐 %s\n", esc(LanguageName(u.Language)))
 	}
 	if s.Enabled {
 		b.WriteString("\n🐺 <b>Black Werewolf</b>\n")
@@ -171,7 +190,7 @@ func GroupStats(g *bww.Group, games int64) string {
 		lines = append(lines, "🎲 Games played: <b>"+num(int(games))+"</b>")
 	}
 	if g.Language != "" {
-		lines = append(lines, "🌐 Language: "+esc(g.Language))
+		lines = append(lines, "🌐 Language: "+esc(LanguageName(g.Language)))
 	}
 	return strings.Join(lines, "\n") + "\n\n" + TopPlayers(g)
 }

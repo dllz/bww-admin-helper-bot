@@ -61,3 +61,22 @@ func TestLists(t *testing.T) {
 		t.Error("nil live game")
 	}
 }
+
+func TestLanguageName(t *testing.T) {
+	for in, want := range map[string]string{
+		"en":      "English (en)",
+		"ru":      "Russian (ru)",
+		"pt-br":   "Brazilian Portuguese (pt-br)",
+		"":        "",
+		"English": "English",
+		"??":      "??",
+	} {
+		if got := LanguageName(in); got != want {
+			t.Errorf("LanguageName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	c := Card(CardUser{ID: 42, Name: "Ann", Language: "en"}, CardStats{}, "//", at)
+	if !strings.Contains(c, "🌐 English (en)\n") {
+		t.Errorf("card has no language name:\n%s", c)
+	}
+}
