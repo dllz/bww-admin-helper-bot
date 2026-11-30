@@ -60,12 +60,17 @@ the small interface in `internal/plugin`.
   - Games are counted across all groups, since the API gives a per-player total.
 - `topgifs`: each week's top 3 players may choose a personal GIF.
   - Every week (Monday 00:00 UTC by default; `/settopgifs <day> <hour>`), the bot takes the top 3
-    of the group set with `/setgroup` and DMs each one who has started the bot. The DM explains the
-    format: the hash comes from @blackwerewolfgifs, and the purposes from the Werewolf bot's `/addgif`
-    help. The bot keeps no list of its own, so it never goes out of date. A player who sends the GIF
-    itself gets the format explained.
-  - The player replies `<Purpose> <GifHash>`. Admins then get a ready command:
-    `/addgif <Purpose> <GifHash> <UserID>`, in General or the topic set with `/settopgifhere`.
+    of the group set with `/setgroup` and DMs each one who has started the bot, explaining the
+    `<Purpose> <GifHash>` format (hash from @blackwerewolfgifs, purposes from the Werewolf bot's `/addgif`
+    help). Nothing happens until `/setgroup` is set; the log says so.
+  - While a top player's GIF is unclaimed, a GIF they send goes to their ticket as usual and the bot
+    replies to it: it assumes it's for their top-player GIF and explains the format. A
+    **🙈 Not for my top-player GIF, ignore** button lets them say otherwise; that lasts until they're
+    a top player again.
+  - When they send `<Purpose> <GifHash>`, their ticket gets a ready `/addgif <Purpose> <GifHash> <UserID>`
+    with a **✅ Mark done** button (admins only). Pressing it shows who did it and tells the player.
+    After that their messages are ordinary ones again.
+  - Messages the bot sends players privately also show up in their ticket, so staff can follow along.
   - Players who haven't started the bot are listed, so admins can nudge them, then use `/topgifsnow`.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.

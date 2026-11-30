@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"log/slog"
 	"strings"
 	"time"
@@ -117,24 +118,106 @@ func (h *pluginHost) Reply(ctx context.Context, m *models.Message, text string) 
 	h.app.reply(ctx, m, text, true)
 }
 
-func (h *pluginHost) Post(ctx context.Context, threadID int, text string) error {
-	if h.app.send(ctx, h.app.cfg.SupportChatID, threadID, text, true) == nil {
-		return errors.New("send failed")
+// markup turns plugin buttons into one row of inline buttons; their data starts with the plugin's name.
+func (h *pluginHost) markup(buttons []plugin.Button) models.ReplyMarkup {
+	if len(buttons) == 0 {
+		return nil
 	}
-	return nil
+	row := make([]models.InlineKeyboardButton, len(buttons))
+	for i, b := range buttons {
+		row[i] = models.InlineKeyboardButton{Text: b.Text, CallbackData: h.name + ":" + b.Data}
+	}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
 }
 
-func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string) error {
-	_, err := withRetry(ctx, func() (*models.Message, error) {
-		return h.app.tg.SendMessage(ctx, &bot.SendMessageParams{
-			ChatID: userID, Text: text, ParseMode: models.ParseModeHTML,
-			LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
-		})
-	})
+func (h *pluginHost) sendHTML(ctx context.Context, chatID int64, threadID int, text string, buttons []plugin.Button) error {
+	return h.sendReply(ctx, chatID, threadID, 0, text, buttons)
+}
+
+// sendReply sends an HTML message, as a reply to replyTo when it isn't 0.
+func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, replyTo int, text string, buttons []plugin.Button) error {
+	p := &bot.SendMessageParams{
+		ChatID: chatID, MessageThreadID: threadID, Text: text, ParseMode: models.ParseModeHTML,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
+	}
+	if replyTo != 0 {
+		p.ReplyParameters = &models.ReplyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
+	}
+	_, err := withRetry(ctx, func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) })
+	return err
+}
+
+func (h *pluginHost) Post(ctx context.Context, threadID int, text string, buttons ...plugin.Button) error {
+	err := h.sendHTML(ctx, h.app.cfg.SupportChatID, threadID, text, buttons)
+	if err != nil {
+		h.Log().Warn("post failed", "thread", threadID, "err", err)
+	}
+	return err
+}
+
+func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string, buttons ...plugin.Button) error {
+	err := h.sendHTML(ctx, userID, 0, text, buttons)
 	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
 		return plugin.ErrCannotMessage
 	}
+	if err != nil {
+		return err
+	}
+	h.mirror(ctx, userID, 0, text, buttons)
+	return nil
+}
+
+func (h *pluginHost) ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...plugin.Button) error {
+	err := h.sendReply(ctx, m.Chat.ID, 0, m.ID, text, buttons)
+	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
+		return plugin.ErrCannotMessage
+	}
+	if err != nil {
+		return err
+	}
+	topicMsg, _ := h.app.st.TopicMsgFor(ctx, m.Chat.ID, m.ID)
+	h.mirror(ctx, m.Chat.ID, topicMsg, text, buttons)
+	return nil
+}
+
+// mirror shows a plugin's private message in the user's ticket, so staff can follow the conversation.
+func (h *pluginHost) mirror(ctx context.Context, userID int64, replyTo int, text string, buttons []plugin.Button) {
+	t, err := h.app.st.TicketByUser(ctx, userID)
+	if err != nil || t == nil || t.ThreadID == 0 {
+		return
+	}
+	note := "🤖 <i>The bot sent the user:</i>\n\n" + text
+	if len(buttons) > 0 {
+		names := make([]string, len(buttons))
+		for i, b := range buttons {
+			names[i] = "[" + html.EscapeString(b.Text) + "]"
+		}
+		note += "\n" + strings.Join(names, " ")
+	}
+	if err := h.sendReply(ctx, h.app.cfg.SupportChatID, t.ThreadID, replyTo, note, nil); err != nil {
+		h.Log().Info("show private message in ticket", "user", userID, "err", err)
+	}
+}
+
+func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...plugin.Button) error {
+	_, err := h.app.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
+		ChatID: chatID, MessageID: messageID, Text: text, ParseMode: models.ParseModeHTML,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
+	})
+	if notModified(err) {
+		return nil
+	}
 	return err
+}
+
+func (h *pluginHost) Relay(ctx context.Context, m *models.Message) {
+	if m.From != nil && copyable(m) {
+		h.app.userMessage(ctx, m)
+	}
+}
+
+func (h *pluginHost) IsAdmin(ctx context.Context, userID int64) bool {
+	return h.app.isAdminID(ctx, userID)
 }
 
 func (h *pluginHost) WerewolfGroup() int64 { return h.app.werewolfGroup() }
@@ -147,6 +230,50 @@ func (a *App) pluginPrivate(ctx context.Context, m *models.Message) bool {
 		}
 	}
 	return false
+}
+
+// onCallback passes a button press to the plugin whose name the button's data starts with.
+// The press is always answered, so the button stops spinning.
+func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
+	notice := ""
+	defer func() {
+		if _, err := a.tg.AnswerCallbackQuery(ctx, &bot.AnswerCallbackQueryParams{CallbackQueryID: q.ID, Text: notice}); err != nil {
+			a.log.Info("answer callback", "err", err)
+		}
+	}()
+	name, data, ok := strings.Cut(q.Data, ":")
+	if !ok {
+		return
+	}
+	var chatID int64
+	var msgID int
+	switch {
+	case q.Message.Message != nil:
+		chatID, msgID = q.Message.Message.Chat.ID, q.Message.Message.ID
+	case q.Message.InaccessibleMessage != nil:
+		chatID, msgID = q.Message.InaccessibleMessage.Chat.ID, q.Message.InaccessibleMessage.MessageID
+	default:
+		return
+	}
+	private := chatID == q.From.ID
+	if private {
+		if ban, _ := a.st.GetBan(ctx, q.From.ID); ban != nil {
+			return
+		}
+	} else if chatID != a.cfg.SupportChatID {
+		return
+	}
+	for _, p := range a.plugins {
+		ch, ok := p.(plugin.CallbackHandler)
+		if !ok || p.Name() != name {
+			continue
+		}
+		notice = ch.HandleCallback(ctx, &plugin.Callback{
+			Data: data, UserID: q.From.ID, UserName: fullName(&q.From), ChatID: chatID, MessageID: msgID,
+			Private: private, InSupportGroup: chatID == a.cfg.SupportChatID,
+		})
+		return
+	}
 }
 
 func ticketView(t *store.Ticket, err error) (*plugin.Ticket, error) {

@@ -84,13 +84,19 @@ type fakeHost struct {
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {
 	h.replies = append(h.replies, text)
 }
-func (h *fakeHost) Post(_ context.Context, thread int, text string) error {
+func (h *fakeHost) Post(_ context.Context, thread int, text string, _ ...plugin.Button) error {
 	h.posts = append(h.posts, post{thread, text})
 	return nil
 }
-func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error) { return nil, nil }
-func (h *fakeHost) SendPrivate(context.Context, int64, string) error            { return nil }
-func (h *fakeHost) WerewolfGroup() int64                                        { return 0 }
+func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error)        { return nil, nil }
+func (h *fakeHost) SendPrivate(context.Context, int64, string, ...plugin.Button) error { return nil }
+func (h *fakeHost) Edit(context.Context, int64, int, string, ...plugin.Button) error   { return nil }
+func (h *fakeHost) ReplyPrivate(context.Context, *models.Message, string, ...plugin.Button) error {
+	return nil
+}
+func (h *fakeHost) Relay(context.Context, *models.Message) {}
+func (h *fakeHost) IsAdmin(context.Context, int64) bool    { return true }
+func (h *fakeHost) WerewolfGroup() int64                   { return 0 }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
 	return h.tickets[id], nil
 }

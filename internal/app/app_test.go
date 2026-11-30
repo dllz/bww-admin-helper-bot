@@ -46,6 +46,14 @@ type fakeTG struct {
 	// For cleanup tests: messages the bot "owns", by ID -> text.
 	own        map[int]string
 	markupEdit int
+	answers    []*bot.AnswerCallbackQueryParams
+}
+
+func (f *fakeTG) AnswerCallbackQuery(_ context.Context, p *bot.AnswerCallbackQueryParams) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers = append(f.answers, p)
+	return true, nil
 }
 
 func (f *fakeTG) EditMessageReplyMarkup(_ context.Context, p *bot.EditMessageReplyMarkupParams) (*models.Message, error) {

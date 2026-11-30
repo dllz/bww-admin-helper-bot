@@ -79,7 +79,11 @@ func (a *App) isAdmin(ctx context.Context, m *models.Message) bool {
 	if m.From == nil {
 		return false
 	}
-	member, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: m.From.ID})
+	return a.isAdminID(ctx, m.From.ID)
+}
+
+func (a *App) isAdminID(ctx context.Context, userID int64) bool {
+	member, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: userID})
 	if err != nil {
 		a.log.Warn("admin check", "err", err)
 		return false

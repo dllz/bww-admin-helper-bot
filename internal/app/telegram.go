@@ -25,6 +25,7 @@ type Telegram interface {
 	SendChatAction(ctx context.Context, p *bot.SendChatActionParams) (bool, error)
 	DeleteMessage(ctx context.Context, p *bot.DeleteMessageParams) (bool, error)
 	EditMessageReplyMarkup(ctx context.Context, p *bot.EditMessageReplyMarkupParams) (*models.Message, error)
+	AnswerCallbackQuery(ctx context.Context, p *bot.AnswerCallbackQueryParams) (bool, error)
 }
 
 // withRetry runs a Telegram call, waiting out flood control (HTTP 429) up to twice.

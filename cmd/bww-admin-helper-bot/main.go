@@ -64,7 +64,7 @@ func run() error {
 	var a *app.App
 	opts := []bot.Option{
 		bot.WithDefaultHandler(func(ctx context.Context, b *bot.Bot, u *models.Update) { a.Handle(ctx, b, u) }),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage, models.AllowedUpdateCallbackQuery}),
 		bot.WithErrorsHandler(func(err error) { log.Warn("telegram", "err", err) }),
 	}
 	if cfg.TelegramAPIURL != "" {

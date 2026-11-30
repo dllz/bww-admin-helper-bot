@@ -59,9 +59,12 @@ type Invite struct {
 	Purpose   string    `json:"purpose,omitempty"`
 	Hash      string    `json:"hash,omitempty"`
 	Submitted time.Time `json:"submitted,omitempty"`
+	Ignore    bool      `json:"ignore,omitempty"` // the player said their GIFs aren't picks this week
+	Done      bool      `json:"done,omitempty"`
+	DoneBy    string    `json:"done_by,omitempty"`
 }
 
-// Plugin implements plugin.Plugin and plugin.PrivateHandler.
+// Plugin implements plugin.Plugin, plugin.PrivateHandler and plugin.CallbackHandler.
 type Plugin struct {
 	h    plugin.Host
 	tick time.Duration
@@ -207,7 +210,7 @@ func (p *Plugin) startRound(ctx context.Context, round string) error {
 func inviteText(inv *Invite, group string) string {
 	return fmt.Sprintf("🏆 Congratulations! You're <b>#%d</b> of this week's top players in %s with %d games.\n\n"+
 		"You can choose a personal GIF that the Werewolf bot shows for you.\n\n%s\n\n"+
-		"You can send a new choice until next week's top players are picked. /gif shows this again.",
+		"/gif shows this again.",
 		inv.Rank, html.EscapeString(group), inv.Games, formatHelp)
 }
 
@@ -248,20 +251,24 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		return false
 	}
 	inv := p.invite(ctx, m.From.ID)
-	if inv == nil {
-		return false
+	if inv == nil || inv.Hash != "" {
+		return false // not a top player, or they've already claimed their GIF: an ordinary message
 	}
 	fields := strings.Fields(m.Text)
 	switch {
-	case m.Animation != nil || m.Document != nil && strings.HasPrefix(m.Document.MimeType, "video/"):
-		// They sent the GIF itself: the Werewolf bot needs its hash, so explain the format first.
-		_ = p.h.SendPrivate(ctx, inv.UserID, "Nice GIF! 🎉 I need its <b>hash</b> rather than the GIF itself.\n\n"+formatHelp)
+	case isGIF(m) && !inv.Ignore:
+		// Staff see the GIF in the ticket as usual. The Werewolf bot needs the hash, so the bot
+		// answers the GIF with the format, and the player can say it wasn't meant as their pick.
+		p.h.Relay(ctx, m)
+		_ = p.h.ReplyPrivate(ctx, m, fmt.Sprintf("🏆 I assume this is for your top-player GIF, since you're #%d this week! "+
+			"The Werewolf bot needs the GIF's <b>hash</b> rather than the GIF itself.\n\n%s", inv.Rank, formatHelp),
+			plugin.Button{Text: "🙈 Not for my top-player GIF, ignore", Data: "ignore"})
 		return true
 	case len(fields) == 1 && (strings.EqualFold(fields[0], "/gif") || strings.HasPrefix(strings.ToLower(fields[0]), "/gif@")):
 		_ = p.h.SendPrivate(ctx, inv.UserID, formatHelp)
 		return true
 	case len(fields) == 2 && rePurpose.MatchString(fields[0]) && reHash.MatchString(fields[1]):
-		return p.accept(ctx, inv, fields[0], fields[1])
+		return p.accept(ctx, inv, m, fields[0], fields[1])
 	case len(fields) == 1 && reHash.MatchString(fields[0]) && strings.HasPrefix(fields[0], "CgA"):
 		_ = p.h.SendPrivate(ctx, inv.UserID, "Got the hash. Now send it again with the purpose in front, like:\n<code>StartGame "+
 			html.EscapeString(fields[0])+"</code>\nThe Werewolf bot lists every purpose in its /addgif help.")
@@ -270,25 +277,103 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 	return false
 }
 
-func (p *Plugin) accept(ctx context.Context, inv *Invite, purpose, hash string) bool {
-	changed := inv.Hash != ""
-	inv.Purpose, inv.Hash, inv.Submitted = purpose, hash, p.h.Now()
-	if err := p.save(ctx, inv); err != nil {
-		p.h.Log().Error("save gif choice", "err", err)
-		_ = p.h.SendPrivate(ctx, inv.UserID, "⚠️ Something went wrong, please try again.")
+func isGIF(m *models.Message) bool {
+	return m.Animation != nil || m.Document != nil && strings.HasPrefix(m.Document.MimeType, "video/")
+}
+
+// accept takes a "<Purpose> <hash>" choice.
+func (p *Plugin) accept(ctx context.Context, inv *Invite, m *models.Message, purpose, hash string) bool {
+	p.h.Relay(ctx, m) // show their message in the ticket, as with a GIF
+	inv.Purpose, inv.Hash = purpose, hash
+	if !p.submit(ctx, inv) {
 		return true
 	}
 	_ = p.h.SendPrivate(ctx, inv.UserID, fmt.Sprintf("✅ Thanks! Your GIF for <b>%s</b> was sent to the admins. "+
-		"You can send a different one until next week.", html.EscapeString(purpose)))
-	verb := "chose"
-	if changed {
-		verb = "changed their choice to"
-	}
-	text := fmt.Sprintf("🏆 Top #%d %s (<code>%d</code>) %s a GIF for <b>%s</b>. Paste this in the group:\n<code>/addgif %s %s %d</code>",
-		inv.Rank, mention(inv.UserID, inv.Name), inv.UserID, verb, html.EscapeString(purpose),
-		html.EscapeString(purpose), html.EscapeString(hash), inv.UserID)
-	_ = p.h.Post(ctx, p.thread(ctx), text)
+		"I'll let you know when it's added.", html.EscapeString(purpose)))
 	return true
+}
+
+// submit saves a new choice and posts it for the admins with a "Mark done" button.
+func (p *Plugin) submit(ctx context.Context, inv *Invite) bool {
+	inv.Submitted, inv.Done, inv.DoneBy = p.h.Now(), false, ""
+	if err := p.save(ctx, inv); err != nil {
+		p.h.Log().Error("save gif choice", "err", err)
+		_ = p.h.SendPrivate(ctx, inv.UserID, "⚠️ Something went wrong, please try again.")
+		return false
+	}
+	// The command goes in the player's ticket; General (or /settopgifhere) only if there's no ticket.
+	thread := p.thread(ctx)
+	if t, err := p.h.TicketByUser(ctx, inv.UserID); err == nil && t != nil && t.ThreadID != 0 {
+		thread = t.ThreadID
+	}
+	_ = p.h.Post(ctx, thread, requestText(inv), doneButton(inv))
+	return true
+}
+
+func doneButton(inv *Invite) plugin.Button {
+	return plugin.Button{Text: "✅ Mark done", Data: fmt.Sprintf("done:%d", inv.UserID)}
+}
+
+// requestText is the ready /addgif command for one choice.
+func requestText(inv *Invite) string {
+	s := fmt.Sprintf("🏆 Top #%d %s (<code>%d</code>) chose a GIF for <b>%s</b>:\n<code>/addgif %s %s %d</code>",
+		inv.Rank, mention(inv.UserID, inv.Name), inv.UserID, html.EscapeString(inv.Purpose),
+		html.EscapeString(inv.Purpose), html.EscapeString(inv.Hash), inv.UserID)
+	if inv.Done {
+		s += "\n\n✅ Done by " + html.EscapeString(inv.DoneBy)
+	}
+	return s
+}
+
+// HandleCallback handles the player's "ignore" and the admins' "Mark done".
+func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string {
+	action, arg, _ := strings.Cut(c.Data, ":")
+	switch {
+	case action == "ignore" && c.Private:
+		return p.ignore(ctx, c)
+	case action == "done" && c.InSupportGroup:
+		return p.markDone(ctx, c, arg)
+	}
+	return ""
+}
+
+func (p *Plugin) ignore(ctx context.Context, c *plugin.Callback) string {
+	if inv := p.invite(ctx, c.UserID); inv != nil && !inv.Ignore {
+		inv.Ignore = true
+		if err := p.save(ctx, inv); err != nil {
+			p.h.Log().Error("save ignore", "err", err)
+			return "⚠️ Could not save, please try again."
+		}
+	}
+	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "👍 Got it, I'll leave your GIFs alone this week. "+
+		"If you do want to choose one, send the purpose and hash, like <code>StartGame CgAD…</code>.")
+	return "OK"
+}
+
+func (p *Plugin) markDone(ctx context.Context, c *plugin.Callback, arg string) string {
+	if !p.h.IsAdmin(ctx, c.UserID) {
+		return "Only admins can mark this done."
+	}
+	userID, err := strconv.ParseInt(arg, 10, 64)
+	if err != nil {
+		return ""
+	}
+	inv := p.invite(ctx, userID)
+	if inv == nil {
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "This GIF request is from an earlier week.")
+		return "That request is from an earlier week."
+	}
+	if inv.Done {
+		return "Already done by " + inv.DoneBy
+	}
+	inv.Done, inv.DoneBy = true, c.UserName
+	if err := p.save(ctx, inv); err != nil {
+		p.h.Log().Error("save done", "err", err)
+		return "⚠️ Could not save, please try again."
+	}
+	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, requestText(inv))
+	_ = p.h.SendPrivate(ctx, inv.UserID, "✅ The admins have added your GIF. Enjoy! 🎉")
+	return "Marked as done"
 }
 
 // --- staff commands ----------------------------------------------------------------
@@ -318,6 +403,8 @@ func (p *Plugin) cmdStatus(ctx context.Context, c *plugin.Call) {
 	for _, inv := range invs {
 		state := "waiting for their choice"
 		switch {
+		case inv.Done:
+			state = "✅ GIF added by " + html.EscapeString(inv.DoneBy)
 		case inv.Hash != "":
 			state = fmt.Sprintf("chose <b>%s</b>: <code>/addgif %s %s %d</code>", html.EscapeString(inv.Purpose),
 				html.EscapeString(inv.Purpose), html.EscapeString(inv.Hash), inv.UserID)

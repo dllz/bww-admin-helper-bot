@@ -93,6 +93,8 @@ func (a *App) Handle(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		a.onMessage(ctx, u.Message)
 	case u.EditedMessage != nil:
 		a.onEdit(ctx, u.EditedMessage)
+	case u.CallbackQuery != nil:
+		a.onCallback(ctx, u.CallbackQuery)
 	}
 }
 

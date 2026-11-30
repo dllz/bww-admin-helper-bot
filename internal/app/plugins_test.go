@@ -97,3 +97,62 @@ func TestPluginCannotTakeCoreCommand(t *testing.T) {
 		t.Fatal("expected an error")
 	}
 }
+
+type buttonPlugin struct {
+	testPlugin
+	pressed []*plugin.Callback
+}
+
+func (p *buttonPlugin) HandleCallback(_ context.Context, c *plugin.Callback) string {
+	p.pressed = append(p.pressed, c)
+	return "ok"
+}
+
+func TestPluginButtonsAndMirroredDMs(t *testing.T) {
+	e := newEnv(t, false)
+	p := &buttonPlugin{}
+	if err := e.app.EnablePlugins(p); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	e.handle(dm(10, "hi")) // Ann's ticket in topic 101
+	if err := p.h.SendPrivate(ctx, ann.ID, "pick one", plugin.Button{Text: "Yes", Data: "y"}); err != nil {
+		t.Fatal(err)
+	}
+	n := len(e.tg.sends)
+	dmSend, note := e.tg.sends[n-2], e.tg.sends[n-1]
+	kb, ok := dmSend.ReplyMarkup.(*models.InlineKeyboardMarkup)
+	if dmSend.ChatID != ann.ID || !ok || kb.InlineKeyboard[0][0].CallbackData != "test:y" {
+		t.Fatalf("DM: %+v", dmSend)
+	}
+	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "pick one") || !strings.Contains(note.Text, "[Yes]") {
+		t.Fatalf("mirror in ticket: %+v", note)
+	}
+
+	first := dm(10, "hi")
+	if err := p.h.ReplyPrivate(ctx, first, "about that"); err != nil {
+		t.Fatal(err)
+	}
+	n = len(e.tg.sends)
+	dmReply, noteReply := e.tg.sends[n-2], e.tg.sends[n-1]
+	if dmReply.ReplyParameters == nil || dmReply.ReplyParameters.MessageID != 10 {
+		t.Fatalf("DM reply: %+v", dmReply)
+	}
+	if noteReply.MessageThreadID != 101 || noteReply.ReplyParameters == nil || noteReply.ReplyParameters.MessageID == 0 {
+		t.Fatalf("ticket copy should reply to the relayed message: %+v", noteReply)
+	}
+
+	e.app.Handle(ctx, nil, &models.Update{CallbackQuery: &models.CallbackQuery{ID: "q1", From: *ann, Data: "test:y",
+		Message: models.MaybeInaccessibleMessage{Message: &models.Message{ID: 7, Chat: models.Chat{ID: ann.ID, Type: models.ChatTypePrivate}}}}})
+	if len(p.pressed) != 1 || p.pressed[0].Data != "y" || !p.pressed[0].Private || p.pressed[0].MessageID != 7 {
+		t.Fatalf("callback: %+v", p.pressed)
+	}
+	if len(e.tg.answers) != 1 || e.tg.answers[0].Text != "ok" {
+		t.Fatalf("answer: %+v", e.tg.answers)
+	}
+	e.app.Handle(ctx, nil, &models.Update{CallbackQuery: &models.CallbackQuery{ID: "q2", From: *ann, Data: "other:y",
+		Message: models.MaybeInaccessibleMessage{Message: &models.Message{ID: 7, Chat: models.Chat{ID: ann.ID}}}}})
+	if len(p.pressed) != 1 || len(e.tg.answers) != 2 {
+		t.Fatal("another plugin's button must not reach this one, but must still be answered")
+	}
+}

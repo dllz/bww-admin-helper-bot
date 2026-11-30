@@ -64,6 +64,30 @@ type PrivateHandler interface {
 	HandlePrivate(ctx context.Context, m *models.Message) bool
 }
 
+// CallbackHandler is implemented by plugins that put buttons on their messages.
+// HandleCallback runs when someone presses one; the text it returns is shown to them as a short notice.
+type CallbackHandler interface {
+	HandleCallback(ctx context.Context, c *Callback) string
+}
+
+// Button is an inline button. Data comes back in Callback.Data when it is pressed
+// (at most 50 bytes; the host adds the plugin's name in front).
+type Button struct {
+	Text string
+	Data string
+}
+
+// Callback is one press of a plugin's button.
+type Callback struct {
+	Data           string // the Button's Data
+	UserID         int64  // who pressed it
+	UserName       string
+	ChatID         int64 // where the message with the button is
+	MessageID      int
+	Private        bool // in the presser's private chat with the bot
+	InSupportGroup bool
+}
+
 // ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
 var ErrCannotMessage = errors.New("the user hasn't started the bot or has blocked it")
 
@@ -81,9 +105,19 @@ type Host interface {
 	// Reply answers a command message (HTML).
 	Reply(ctx context.Context, m *models.Message, text string)
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
-	Post(ctx context.Context, threadID int, text string) error
+	Post(ctx context.Context, threadID int, text string, buttons ...Button) error
 	// SendPrivate sends an HTML message to a user's private chat with the bot.
-	SendPrivate(ctx context.Context, userID int64, text string) error
+	// A copy is shown in the user's ticket, if they have one, so staff can see it.
+	SendPrivate(ctx context.Context, userID int64, text string, buttons ...Button) error
+	// ReplyPrivate answers a user's private message (HTML). Like SendPrivate it is shown in their
+	// ticket, as a reply to the relayed copy of m when there is one.
+	ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...Button) error
+	// Edit replaces the text (HTML) and buttons of a message the bot sent. No buttons removes them.
+	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
+	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
+	Relay(ctx context.Context, m *models.Message)
+	// IsAdmin reports whether the user is an admin of the support group.
+	IsAdmin(ctx context.Context, userID int64) bool
 	// WerewolfGroup is the group set with /setgroup (0 if not set).
 	WerewolfGroup() int64
 	TicketByThread(ctx context.Context, threadID int) (*Ticket, error)
