@@ -79,7 +79,7 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 		a.log.Error("link", "err", err)
 	}
 	if reply := a.autoReply(); fresh && reply != "" {
-		a.send(ctx, m.Chat.ID, 0, reply, false)
+		a.sendPrivate(ctx, m.Chat.ID, 0, "🤖 <i>Auto-reply sent to the user:</i>", reply, false)
 	}
 }
 
@@ -228,6 +228,9 @@ func (a *App) syncEdit(ctx context.Context, edited *models.Message, chatID int64
 		_, err = a.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
 			ChatID: chatID, MessageID: msgID, Text: edited.Text, Entities: edited.Entities,
 		})
+	case editMedia(edited) != nil:
+		// Covers both a replaced photo/video/file and a changed caption: the update doesn't say which.
+		_, err = a.tg.EditMessageMedia(ctx, &bot.EditMessageMediaParams{ChatID: chatID, MessageID: msgID, Media: editMedia(edited)})
 	case edited.Caption != "" || edited.CaptionEntities != nil:
 		_, err = a.tg.EditMessageCaption(ctx, &bot.EditMessageCaptionParams{
 			ChatID: chatID, MessageID: msgID, Caption: edited.Caption, CaptionEntities: edited.CaptionEntities,
@@ -238,6 +241,27 @@ func (a *App) syncEdit(ctx context.Context, edited *models.Message, chatID int64
 	if err != nil && !notModified(err) {
 		a.log.Info("edit sync failed", "chat", chatID, "msg", msgID, "err", err)
 	}
+}
+
+// editMedia is the media of an edited message in the form editMessageMedia takes, or nil for
+// kinds it can't replace (voice, stickers, ...). File IDs work across chats for the same bot.
+func editMedia(m *models.Message) models.InputMedia {
+	switch {
+	case len(m.Photo) > 0:
+		return &models.InputMediaPhoto{Media: m.Photo[len(m.Photo)-1].FileID, Caption: m.Caption,
+			CaptionEntities: m.CaptionEntities, ShowCaptionAboveMedia: m.ShowCaptionAboveMedia, HasSpoiler: m.HasMediaSpoiler}
+	case m.Video != nil:
+		return &models.InputMediaVideo{Media: m.Video.FileID, Caption: m.Caption,
+			CaptionEntities: m.CaptionEntities, ShowCaptionAboveMedia: m.ShowCaptionAboveMedia, HasSpoiler: m.HasMediaSpoiler}
+	case m.Animation != nil:
+		return &models.InputMediaAnimation{Media: m.Animation.FileID, Caption: m.Caption,
+			CaptionEntities: m.CaptionEntities, ShowCaptionAboveMedia: m.ShowCaptionAboveMedia, HasSpoiler: m.HasMediaSpoiler}
+	case m.Audio != nil:
+		return &models.InputMediaAudio{Media: m.Audio.FileID, Caption: m.Caption, CaptionEntities: m.CaptionEntities}
+	case m.Document != nil:
+		return &models.InputMediaDocument{Media: m.Document.FileID, Caption: m.Caption, CaptionEntities: m.CaptionEntities}
+	}
+	return nil
 }
 
 func (a *App) userEdit(ctx context.Context, m *models.Message) {

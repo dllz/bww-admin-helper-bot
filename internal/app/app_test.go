@@ -30,6 +30,8 @@ type fakeTG struct {
 	sends     []*bot.SendMessageParams
 	edits     []*bot.EditMessageTextParams
 	captions  []*bot.EditMessageCaptionParams
+	media     []*bot.EditMessageMediaParams
+	delErr    error
 	topics    []*bot.CreateForumTopicParams
 	closed    []int
 	reopened  []int
@@ -103,6 +105,9 @@ func (f *fakeTG) SendChatAction(_ context.Context, p *bot.SendChatActionParams) 
 func (f *fakeTG) DeleteMessage(_ context.Context, p *bot.DeleteMessageParams) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.delErr != nil && p.ChatID != support {
+		return false, f.delErr
+	}
 	f.deleted = append(f.deleted, p.MessageID)
 	return true, nil
 }
@@ -132,6 +137,13 @@ func (f *fakeTG) EditMessageCaption(_ context.Context, p *bot.EditMessageCaption
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.captions = append(f.captions, p)
+	return &models.Message{}, nil
+}
+
+func (f *fakeTG) EditMessageMedia(_ context.Context, p *bot.EditMessageMediaParams) (*models.Message, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.media = append(f.media, p)
 	return &models.Message{}, nil
 }
 
@@ -376,9 +388,122 @@ func TestEditSync(t *testing.T) {
 	cap.Photo = []models.PhotoSize{{FileID: "x"}}
 	e.handle(cap)
 	cap.Caption = "new caption"
+	cap.Photo = []models.PhotoSize{{FileID: "small"}, {FileID: "big"}}
 	e.app.Handle(context.Background(), nil, &models.Update{EditedMessage: cap})
-	if len(e.tg.captions) != 1 || e.tg.captions[0].Caption != "new caption" {
-		t.Fatalf("caption edit: %+v", e.tg.captions)
+	ph, ok := lastMedia(e).(*models.InputMediaPhoto)
+	if !ok || ph.Media != "big" || ph.Caption != "new caption" {
+		t.Fatalf("photo/caption edit: %+v", e.tg.media)
+	}
+
+	voice := inTopic(101, 602, "")
+	voice.Voice = &models.Voice{FileID: "v"}
+	e.handle(voice)
+	voice.Caption = "voice caption"
+	e.app.Handle(context.Background(), nil, &models.Update{EditedMessage: voice})
+	if len(e.tg.captions) != 1 || e.tg.captions[0].Caption != "voice caption" {
+		t.Fatalf("caption-only edit: %+v", e.tg.captions)
+	}
+}
+
+func lastMedia(e *env) models.InputMedia {
+	if len(e.tg.media) == 0 {
+		return nil
+	}
+	return e.tg.media[len(e.tg.media)-1].Media
+}
+
+func TestDeleteCommand(t *testing.T) {
+	e := newEnv(t, false)
+	ctx := context.Background()
+	e.handle(dm(10, "q"))
+	e.handle(inTopic(101, 600, "oops, wrong person"))
+	_, dmMsg, _ := e.st.UserMsgFor(ctx, 600)
+
+	del := inTopic(101, 601, "/delete")
+	del.ReplyToMessage = &models.Message{ID: 600}
+	e.handle(del)
+	if fmt.Sprint(e.tg.deleted) != fmt.Sprint([]int{dmMsg, 600, 601}) {
+		t.Fatalf("deleted: %v (want user copy %d, then 600 and 601)", e.tg.deleted, dmMsg)
+	}
+
+	e.handle(inTopic(101, 602, "/delete"))
+	if !strings.Contains(e.tg.lastSend(), "Reply to the message") {
+		t.Fatalf("no reply: %s", e.tg.lastSend())
+	}
+
+	e.handle(inTopic(101, 603, "too old"))
+	e.tg.delErr = fmt.Errorf("%w, Bad Request: message can't be deleted", bot.ErrorBadRequest)
+	e.tg.deleted = nil
+	old := inTopic(101, 604, "/del")
+	old.ReplyToMessage = &models.Message{ID: 603}
+	e.handle(old)
+	if len(e.tg.deleted) != 0 || !strings.Contains(e.tg.lastSend(), "48 hours") {
+		t.Fatalf("failed user-side delete must keep the topic copy: %v %s", e.tg.deleted, e.tg.lastSend())
+	}
+}
+
+func TestMakePrivate(t *testing.T) {
+	e := newEnv(t, false)
+	ctx := context.Background()
+	e.handle(dm(10, "q"))
+	e.handle(inTopic(101, 600, "meant for the team"))
+	_, dmMsg, _ := e.st.UserMsgFor(ctx, 600)
+
+	mp := inTopic(101, 601, "/makeprivate")
+	mp.ReplyToMessage = &models.Message{ID: 600}
+	e.handle(mp)
+	if fmt.Sprint(e.tg.deleted) != fmt.Sprint([]int{dmMsg, 601}) {
+		t.Fatalf("deleted: %v (want only the user's copy %d and the command)", e.tg.deleted, dmMsg)
+	}
+	last := e.tg.sends[len(e.tg.sends)-1]
+	if !strings.Contains(last.Text, "Made private") || last.ReplyParameters == nil || last.ReplyParameters.MessageID != 600 {
+		t.Fatalf("confirmation: %+v", last)
+	}
+	if uid, _, _ := e.st.UserMsgFor(ctx, 600); uid != 0 {
+		t.Fatal("still linked: edits would reach the deleted message")
+	}
+	e.handle(mp)
+	if !strings.Contains(e.tg.lastSend(), "already private") {
+		t.Fatalf("second time: %s", e.tg.lastSend())
+	}
+
+	d := inTopic(101, 602, "/d")
+	e.handle(d)
+	if !strings.Contains(e.tg.lastSend(), "/d") || len(e.tg.copies) != 2 {
+		t.Fatalf("/d must be a command, never relayed: %s, %d copies", e.tg.lastSend(), len(e.tg.copies))
+	}
+}
+
+func TestBotMessagesShownInTicket(t *testing.T) {
+	e := newEnv(t, true)
+	e.app.set.autoReply = "We'll get back to you."
+	e.handle(dm(10, "q"))
+	auto, note := e.tg.sends[len(e.tg.sends)-2], e.tg.sends[len(e.tg.sends)-1]
+	if auto.ChatID != ann.ID || note.MessageThreadID != 101 || !strings.Contains(note.Text, "Auto-reply") ||
+		!strings.Contains(note.Text, "get back to you") {
+		t.Fatalf("auto-reply not shown in ticket: %+v / %+v", auto, note)
+	}
+
+	e.handle(dm(11, "/start"))
+	note = e.tg.sends[len(e.tg.sends)-1]
+	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "/start") {
+		t.Fatalf("greeting not shown in ticket: %+v", note)
+	}
+
+	e.handle(dm(12, "/stats"))
+	note = e.tg.sends[len(e.tg.sends)-1]
+	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "Games") || note.ReplyParameters != nil {
+		t.Fatalf("stats answer not shown in ticket: %+v", note)
+	}
+
+	// staff can reply to the copy: the reply goes to the bot's message in the user's chat
+	dmStats := e.tg.sends[len(e.tg.sends)-2]
+	_ = dmStats
+	r := inTopic(101, 700, "see above")
+	r.ReplyToMessage = &models.Message{ID: 1000 + e.tg.nextID}
+	e.handle(r)
+	if c := e.tg.copies[len(e.tg.copies)-1]; c.ReplyParameters == nil {
+		t.Fatalf("reply to a bot message copy not mapped: %+v", c)
 	}
 }
 

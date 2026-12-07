@@ -18,7 +18,14 @@ system that one group fully controls and can extend.
   group last week, total games and win/survival rates.
 - Replies are mapped both ways. A reply in the topic shows as a reply in the user's chat,
   and the other way round.
-- **Edit sync** both ways (text and captions).
+- **Edit sync** both ways: text, captions, and replaced photos, videos, GIFs, audio and files.
+- `/delete` as a reply to a message in a ticket deletes it there and in the user's chat. Telegram
+  doesn't tell bots when someone deletes a message, so deleting by hand only removes it on one side.
+  Bots can only delete messages less than 48 hours old in the user's chat. `/d` and `/del` do the same.
+- `/makeprivate` as a reply to a message you sent takes it back from the user's chat but keeps it in
+  the ticket as an internal note (same 48-hour limit).
+- Everything the bot sends a user by itself (the /start greeting, the auto-reply, stats answers,
+  plugin messages) also shows in their ticket. Staff can reply to or `/delete` those copies too.
 - Messages starting with `//` are internal notes and never reach the user.
 - `/close` closes the ticket and the topic. It reopens when the user writes again. If a
   topic is deleted by hand, a new one is made on the next message.
@@ -70,7 +77,6 @@ the small interface in `internal/plugin`.
   - When they send `<Purpose> <GifHash>`, their ticket gets a ready `/addgif <Purpose> <GifHash> <UserID>`
     with a **✅ Mark done** button (admins only). Pressing it shows who did it and tells the player.
     After that their messages are ordinary ones again.
-  - Messages the bot sends players privately also show up in their ticket, so staff can follow along.
   - Players who haven't started the bot are listed, so admins can nudge them. `/topgifsnow` in a player's
     ticket (or `/topgifsnow <user id>`) then invites just that player; in General it reruns the whole top 3.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.

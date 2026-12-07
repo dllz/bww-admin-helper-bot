@@ -142,6 +142,14 @@ func TestPluginButtonsAndMirroredDMs(t *testing.T) {
 		t.Fatalf("ticket copy should reply to the relayed message: %+v", noteReply)
 	}
 
+	sentDM := 1000 + e.tg.nextID - 3 // the "pick one" DM: before it, the note, the reply and its note
+	if err := p.h.Edit(ctx, ann.ID, sentDM, "picked"); err != nil {
+		t.Fatal(err)
+	}
+	if ed := e.tg.edits[len(e.tg.edits)-1]; ed.ChatID != support || !strings.Contains(ed.Text, "picked") {
+		t.Fatalf("plugin edit not shown in ticket: %+v", ed)
+	}
+
 	e.app.Handle(ctx, nil, &models.Update{CallbackQuery: &models.CallbackQuery{ID: "q1", From: *ann, Data: "test:y",
 		Message: models.MaybeInaccessibleMessage{Message: &models.Message{ID: 7, Chat: models.Chat{ID: ann.ID, Type: models.ChatTypePrivate}}}}})
 	if len(p.pressed) != 1 || p.pressed[0].Data != "y" || !p.pressed[0].Private || p.pressed[0].MessageID != 7 {

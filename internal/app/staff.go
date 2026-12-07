@@ -24,6 +24,8 @@ In a ticket topic:
 /info: who this ticket belongs to
 /stats: this user's Black Werewolf stats
 /link [user id]: link this topic to a user (for topics made by Livegram)
+/delete or /d (as a reply): delete that message here and in the user's chat
+/makeprivate (as a reply): remove your message from the user's chat, keep it here as a note
 
 Anywhere in this group:
 /ping: check the bot is running
@@ -113,6 +115,14 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		a.settingsCommand(ctx, m, name, args)
 	case "link":
 		a.link(ctx, m, t, args)
+	case "delete", "del", "d":
+		if needTicket() {
+			a.deleteMessage(ctx, m, t, name)
+		}
+	case "makeprivate":
+		if needTicket() {
+			a.makePrivate(ctx, m, t)
+		}
 	case "banned":
 		a.listBans(ctx, m)
 	case "tickets":

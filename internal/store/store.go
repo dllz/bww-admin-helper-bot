@@ -442,6 +442,12 @@ func (s *Store) Link(ctx context.Context, userID int64, userMsgID, topicMsgID in
 	return err
 }
 
+// Unlink forgets which user message a support-group message is a copy of.
+func (s *Store) Unlink(ctx context.Context, topicMsgID int) error {
+	_, err := s.db.ExecContext(ctx, "DELETE FROM message_links WHERE topic_msg_id = ?", topicMsgID)
+	return err
+}
+
 // TopicMsgFor maps a message in the user's chat to its copy in the support group (0 if unknown).
 func (s *Store) TopicMsgFor(ctx context.Context, userID int64, userMsgID int) (int, error) {
 	var id int

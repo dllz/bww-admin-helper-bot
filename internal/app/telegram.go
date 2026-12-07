@@ -17,6 +17,7 @@ type Telegram interface {
 	CopyMessage(ctx context.Context, p *bot.CopyMessageParams) (*models.MessageID, error)
 	EditMessageText(ctx context.Context, p *bot.EditMessageTextParams) (*models.Message, error)
 	EditMessageCaption(ctx context.Context, p *bot.EditMessageCaptionParams) (*models.Message, error)
+	EditMessageMedia(ctx context.Context, p *bot.EditMessageMediaParams) (*models.Message, error)
 	CreateForumTopic(ctx context.Context, p *bot.CreateForumTopicParams) (*models.ForumTopic, error)
 	CloseForumTopic(ctx context.Context, p *bot.CloseForumTopicParams) (bool, error)
 	ReopenForumTopic(ctx context.Context, p *bot.ReopenForumTopicParams) (bool, error)

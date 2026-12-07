@@ -184,6 +184,8 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, pluginCmds 
 		{Command: "refresh", Description: "Reload the player card"},
 		{Command: "info", Description: "Who this ticket belongs to"},
 		{Command: "link", Description: "Link this topic to a user: /link [id]"},
+		{Command: "delete", Description: "Reply to a message: delete it here and for the user (/d)"},
+		{Command: "makeprivate", Description: "Reply to a message: remove it for the user, keep it as a note"},
 		{Command: "tickets", Description: "Ticket counts"},
 		{Command: "settings", Description: "Show settings"},
 		{Command: "setgroup", Description: "Set your Werewolf group: /setgroup <id>"},

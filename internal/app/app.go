@@ -132,7 +132,7 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 	}
 	name, args, isCmd := command(m.Text, a.botUsername)
 	if isCmd && name == "start" {
-		a.send(ctx, m.Chat.ID, 0, a.greeting(), false)
+		a.answer(ctx, m, a.greeting(), false)
 		return
 	}
 	if a.pluginPrivate(ctx, m) {

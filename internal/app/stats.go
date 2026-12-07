@@ -23,11 +23,11 @@ func (a *App) statsCommand(ctx context.Context, m *models.Message, name, args st
 		return
 	}
 	if a.stats == nil {
-		a.reply(ctx, m, "Stats are not configured on this bot.", false)
+		a.answer(ctx, m, "Stats are not configured on this bot.", false)
 		return
 	}
 	if name != "stats" && groupID == 0 {
-		a.reply(ctx, m, "Use this in a Werewolf group.", false)
+		a.answer(ctx, m, "Use this in a Werewolf group.", false)
 		return
 	}
 
@@ -59,7 +59,7 @@ func (a *App) statsCommand(ctx context.Context, m *models.Message, name, args st
 		text = statsDown
 	}
 	if text != "" {
-		a.reply(ctx, m, text, true)
+		a.answer(ctx, m, text, true)
 	}
 }
 

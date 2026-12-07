@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"log/slog"
 	"strings"
 	"time"
@@ -19,7 +18,7 @@ import (
 // coreCommands can't be taken by plugins.
 var coreCommands = map[string]bool{
 	"start": true, "help": true, "ping": true, "close": true, "ban": true, "unban": true, "banned": true,
-	"tickets": true, "info": true, "refresh": true, "link": true, "scan": true, "cleanupnotes": true, "settings": true,
+	"tickets": true, "info": true, "refresh": true, "link": true, "delete": true, "del": true, "d": true, "makeprivate": true, "scan": true, "cleanupnotes": true, "settings": true,
 	"setgroup": true, "setgreeting": true, "setautoreply": true,
 	"stats": true, "groupstats": true, "topplayers": true, "live": true,
 }
@@ -130,12 +129,12 @@ func (h *pluginHost) markup(buttons []plugin.Button) models.ReplyMarkup {
 	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
 }
 
-func (h *pluginHost) sendHTML(ctx context.Context, chatID int64, threadID int, text string, buttons []plugin.Button) error {
+func (h *pluginHost) sendHTML(ctx context.Context, chatID int64, threadID int, text string, buttons []plugin.Button) (*models.Message, error) {
 	return h.sendReply(ctx, chatID, threadID, 0, text, buttons)
 }
 
 // sendReply sends an HTML message, as a reply to replyTo when it isn't 0.
-func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, replyTo int, text string, buttons []plugin.Button) error {
+func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, replyTo int, text string, buttons []plugin.Button) (*models.Message, error) {
 	p := &bot.SendMessageParams{
 		ChatID: chatID, MessageThreadID: threadID, Text: text, ParseMode: models.ParseModeHTML,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
@@ -143,12 +142,11 @@ func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, repl
 	if replyTo != 0 {
 		p.ReplyParameters = &models.ReplyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 	}
-	_, err := withRetry(ctx, func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) })
-	return err
+	return withRetry(ctx, func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) })
 }
 
 func (h *pluginHost) Post(ctx context.Context, threadID int, text string, buttons ...plugin.Button) error {
-	err := h.sendHTML(ctx, h.app.cfg.SupportChatID, threadID, text, buttons)
+	_, err := h.sendHTML(ctx, h.app.cfg.SupportChatID, threadID, text, buttons)
 	if err != nil {
 		h.Log().Warn("post failed", "thread", threadID, "err", err)
 	}
@@ -156,47 +154,35 @@ func (h *pluginHost) Post(ctx context.Context, threadID int, text string, button
 }
 
 func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string, buttons ...plugin.Button) error {
-	err := h.sendHTML(ctx, userID, 0, text, buttons)
+	msg, err := h.sendHTML(ctx, userID, 0, text, buttons)
 	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
 		return plugin.ErrCannotMessage
 	}
 	if err != nil {
 		return err
 	}
-	h.mirror(ctx, userID, 0, text, buttons)
+	h.app.mirrorPrivate(ctx, userID, msg.ID, 0, mirrorLabel, text, true, buttonNames(buttons))
 	return nil
 }
 
 func (h *pluginHost) ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...plugin.Button) error {
-	err := h.sendReply(ctx, m.Chat.ID, 0, m.ID, text, buttons)
+	msg, err := h.sendReply(ctx, m.Chat.ID, 0, m.ID, text, buttons)
 	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
 		return plugin.ErrCannotMessage
 	}
 	if err != nil {
 		return err
 	}
-	topicMsg, _ := h.app.st.TopicMsgFor(ctx, m.Chat.ID, m.ID)
-	h.mirror(ctx, m.Chat.ID, topicMsg, text, buttons)
+	h.app.mirrorPrivate(ctx, m.Chat.ID, msg.ID, m.ID, mirrorLabel, text, true, buttonNames(buttons))
 	return nil
 }
 
-// mirror shows a plugin's private message in the user's ticket, so staff can follow the conversation.
-func (h *pluginHost) mirror(ctx context.Context, userID int64, replyTo int, text string, buttons []plugin.Button) {
-	t, err := h.app.st.TicketByUser(ctx, userID)
-	if err != nil || t == nil || t.ThreadID == 0 {
-		return
+func buttonNames(buttons []plugin.Button) []string {
+	names := make([]string, len(buttons))
+	for i, b := range buttons {
+		names[i] = b.Text
 	}
-	note := "🤖 <i>The bot sent the user:</i>\n\n" + text
-	if len(buttons) > 0 {
-		names := make([]string, len(buttons))
-		for i, b := range buttons {
-			names[i] = "[" + html.EscapeString(b.Text) + "]"
-		}
-		note += "\n" + strings.Join(names, " ")
-	}
-	if err := h.sendReply(ctx, h.app.cfg.SupportChatID, t.ThreadID, replyTo, note, nil); err != nil {
-		h.Log().Info("show private message in ticket", "user", userID, "err", err)
-	}
+	return names
 }
 
 func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...plugin.Button) error {
@@ -206,6 +192,9 @@ func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text
 	})
 	if notModified(err) {
 		return nil
+	}
+	if err == nil && chatID > 0 { // a private chat: keep the ticket's copy in step
+		h.app.mirrorEdit(ctx, chatID, messageID, text, true, buttonNames(buttons))
 	}
 	return err
 }
