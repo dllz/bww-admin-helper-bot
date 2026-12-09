@@ -153,28 +153,28 @@ func (h *pluginHost) Post(ctx context.Context, threadID int, text string, button
 	return err
 }
 
-func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string, buttons ...plugin.Button) error {
+func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string, buttons ...plugin.Button) (int, error) {
 	msg, err := h.sendHTML(ctx, userID, 0, text, buttons)
 	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
-		return plugin.ErrCannotMessage
+		return 0, plugin.ErrCannotMessage
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h.app.mirrorPrivate(ctx, userID, msg.ID, 0, mirrorLabel, text, true, buttonNames(buttons))
-	return nil
+	return msg.ID, nil
 }
 
-func (h *pluginHost) ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...plugin.Button) error {
+func (h *pluginHost) ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...plugin.Button) (int, error) {
 	msg, err := h.sendReply(ctx, m.Chat.ID, 0, m.ID, text, buttons)
 	if errors.Is(err, bot.ErrorForbidden) || errContains(err, "chat not found") {
-		return plugin.ErrCannotMessage
+		return 0, plugin.ErrCannotMessage
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
 	h.app.mirrorPrivate(ctx, m.Chat.ID, msg.ID, m.ID, mirrorLabel, text, true, buttonNames(buttons))
-	return nil
+	return msg.ID, nil
 }
 
 func buttonNames(buttons []plugin.Button) []string {
@@ -210,6 +210,7 @@ func (h *pluginHost) IsAdmin(ctx context.Context, userID int64) bool {
 }
 
 func (h *pluginHost) WerewolfGroup() int64 { return h.app.werewolfGroup() }
+func (h *pluginHost) BotUsername() string  { return h.app.botUsername }
 
 // pluginPrivate offers a private message to plugins; true means one of them handled it.
 func (a *App) pluginPrivate(ctx context.Context, m *models.Message) bool {
@@ -278,6 +279,10 @@ func (h *pluginHost) TicketByThread(ctx context.Context, threadID int) (*plugin.
 
 func (h *pluginHost) TicketByUser(ctx context.Context, userID int64) (*plugin.Ticket, error) {
 	return ticketView(h.app.st.TicketByUser(ctx, userID))
+}
+
+func (h *pluginHost) UserByUsername(ctx context.Context, username string) (*plugin.Ticket, error) {
+	return ticketView(h.app.st.TicketByUsername(ctx, username))
 }
 
 func (h *pluginHost) Stats() plugin.Stats {

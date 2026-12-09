@@ -79,6 +79,19 @@ the small interface in `internal/plugin`.
     After that their messages are ordinary ones again.
   - Players who haven't started the bot are listed, so admins can nudge them. `/topgifsnow` in a player's
     ticket (or `/topgifsnow <user id>`) then invites just that player; in General it reruns the whole top 3.
+  - Top players can give their GIF to someone else. When a player who isn't invited sends the bot a GIF
+    while a top player's GIF is still open, it goes to their ticket as usual and the admins are asked
+    there (once a week per player) who gave it to them: a **🎁 #n Name** button per top player, or
+    **✖️ No**. `/transfergif` in the new player's ticket shows the same buttons;
+    `/transfergif <from id>` (in their ticket) or `/transfergif <from id> <to id>` does it directly.
+    A transfer edits the giver's invitation (and the bot's reply to their GIF) to say it went to
+    someone else, and invites the new player, who then goes through the same GIF steps.
+  - Top players can also do it themselves, no admin needed: the invitation has a
+    **🎁 Give my GIF to someone else** button. They then send the player's `@username` or Telegram ID,
+    confirm, and the bot does the transfer and posts a note in their ticket. Usernames are found among
+    people who have messaged the bot and on the group's top list; IDs are checked against the stats API.
+    A GIF someone was given can't be passed on.
+  - A top player who couldn't be invited gets their invitation as soon as they message the bot.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
 

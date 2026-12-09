@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -53,8 +54,13 @@ func (k *memKV) List(_ context.Context, prefix string) (map[string]string, error
 type fakeStats struct{ group *bww.Group }
 
 func (s *fakeStats) PlayerStats(context.Context, int64) (*bww.PlayerStats, error) { return nil, nil }
-func (s *fakeStats) Player(context.Context, int64) (*bww.Player, error)           { return nil, nil }
-func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error)             { return s.group, nil }
+func (s *fakeStats) Player(_ context.Context, id int64) (*bww.Player, error) {
+	if id == 8 { // never played
+		return nil, nil
+	}
+	return &bww.Player{TelegramID: id, Name: "Player" + strconv.FormatInt(id, 10)}, nil
+}
+func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) { return s.group, nil }
 
 type post struct {
 	thread  int
@@ -87,6 +93,7 @@ type fakeHost struct {
 	relayed  []int
 	replies2 []reply
 	admins   map[int64]bool
+	nextID   int
 }
 
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {
@@ -100,25 +107,37 @@ func (h *fakeHost) Edit(_ context.Context, chat int64, msg int, text string, _ .
 	h.edits = append(h.edits, edited{chat, msg, text})
 	return nil
 }
-func (h *fakeHost) ReplyPrivate(_ context.Context, m *models.Message, text string, b ...plugin.Button) error {
+func (h *fakeHost) ReplyPrivate(_ context.Context, m *models.Message, text string, b ...plugin.Button) (int, error) {
 	h.replies2 = append(h.replies2, reply{m.ID, text, b})
-	return nil
+	h.nextID++
+	return h.nextID, nil
 }
 func (h *fakeHost) Relay(_ context.Context, m *models.Message) { h.relayed = append(h.relayed, m.ID) }
 func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool   { return h.admins[id] }
-func (h *fakeHost) SendPrivate(_ context.Context, id int64, text string, b ...plugin.Button) error {
+func (h *fakeHost) SendPrivate(_ context.Context, id int64, text string, b ...plugin.Button) (int, error) {
 	if h.unreach[id] {
-		return plugin.ErrCannotMessage
+		return 0, plugin.ErrCannotMessage
 	}
 	h.dms[id] = append(h.dms[id], text)
 	h.buttons[id] = b
-	return nil
+	h.nextID++
+	return h.nextID, nil
 }
 func (h *fakeHost) WerewolfGroup() int64                                        { return -1001 }
 func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error) { return nil, nil }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
-	if id == 2 {
+	switch id {
+	case 2:
 		return &plugin.Ticket{UserID: 2, ThreadID: 202}, nil // sheissbh-style: has a ticket
+	case 5:
+		return &plugin.Ticket{UserID: 5, ThreadID: 205, Name: "Newbie"}, nil
+	}
+	return nil, nil
+}
+func (h *fakeHost) BotUsername() string { return "bwwhelperbot" }
+func (h *fakeHost) UserByUsername(_ context.Context, u string) (*plugin.Ticket, error) {
+	if strings.EqualFold(u, "newbie") {
+		return &plugin.Ticket{UserID: 5, ThreadID: 205, Name: "Newbie"}, nil
 	}
 	return nil, nil
 }
@@ -282,8 +301,8 @@ func TestPlayerSendsGifAndAdminMarksDone(t *testing.T) {
 	}
 	other := dm(1, "")
 	other.Animation = &models.Animation{FileID: "y"}
-	if p.HandlePrivate(ctx, other) {
-		t.Fatal("GIFs from players who weren't invited are ordinary messages")
+	if !p.HandlePrivate(ctx, other) || !strings.Contains(last(h.posts).text, "Did a top player give them their GIF") {
+		t.Fatal("a GIF from a player who wasn't invited asks the admins whether it was transferred")
 	}
 
 	press(p, 2, true, "ignore")
@@ -359,5 +378,233 @@ func TestInviteOnePlayer(t *testing.T) {
 	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "abc"})
 	if !strings.Contains(last(h.replies), "Usage") {
 		t.Fatal("bad id")
+	}
+}
+
+func gifFrom(id int64, msgID int) *models.Message {
+	m := dm(id, "")
+	m.ID = msgID
+	m.From.FirstName = "Newbie"
+	m.Animation = &models.Animation{FileID: "g"}
+	return m
+}
+
+func TestRandomGifAsksAdminsAndTransfers(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	if p.HandlePrivate(ctx, gifFrom(5, 700)) {
+		t.Fatal("before any round, a random GIF is an ordinary message")
+	}
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}}) // AIZEN #1, maybe #3, Zephyr #2
+	aizenInvite := p.invite(ctx, 3).Msgs[0]
+	p.HandlePrivate(ctx, gifFrom(3, 600)) // AIZEN's GIF gets the format reply too
+	if len(p.invite(ctx, 3).Msgs) != 2 {
+		t.Fatal("the GIF reply should be remembered for editing")
+	}
+
+	n := len(h.posts)
+	if !p.HandlePrivate(ctx, gifFrom(5, 701)) || last(h.relayed) != 701 {
+		t.Fatal("a random GIF should still reach the ticket")
+	}
+	q := last(h.posts)
+	if len(h.posts) != n+1 || q.thread != 205 || !strings.Contains(q.text, "Did a top player give them their GIF") {
+		t.Fatalf("question: %+v", q)
+	}
+	if len(q.buttons) != 4 || q.buttons[0].Data != "xfer:3:5" || !strings.Contains(q.buttons[0].Text, "#1 AIZEN") ||
+		q.buttons[3].Data != "xno:5" {
+		t.Fatalf("buttons: %+v", q.buttons)
+	}
+	if p.HandlePrivate(ctx, gifFrom(5, 702)) || len(h.posts) != n+1 {
+		t.Fatal("only ask once a round")
+	}
+
+	if got := press(p, 7, false, "xfer:3:5"); !strings.Contains(got, "Only admins") {
+		t.Fatalf("non-admin: %q", got)
+	}
+	edits := len(h.edits)
+	if got := press(p, 99, false, "xfer:3:5"); got != "Transferred" {
+		t.Fatalf("transfer: %q", got)
+	}
+	giverEdits := h.edits[edits : edits+2]
+	if giverEdits[0].chat != 3 || giverEdits[0].msg != aizenInvite || !strings.Contains(giverEdits[0].text, "transferred to <b>Newbie</b>") ||
+		giverEdits[1].chat != 3 {
+		t.Fatalf("giver's messages: %+v", giverEdits)
+	}
+	if e := last(h.edits); e.chat != -100 || !strings.Contains(e.text, "transferred by Roman") || !strings.Contains(e.text, "(from ") {
+		t.Fatalf("question edit: %+v", e)
+	}
+	if d := last(h.dms[5]); !strings.Contains(d, "AIZEN, <b>#1</b> of this week's top players in The Origin, gave you") ||
+		!strings.Contains(d, "@blackwerewolfgifs") {
+		t.Fatalf("new player's invite: %q", d)
+	}
+	if got := press(p, 99, false, "xfer:3:5"); !strings.Contains(got, "already gave their GIF to Newbie") {
+		t.Fatalf("twice: %q", got)
+	}
+
+	// The giver's messages are ordinary now; the new player goes through the GIF flow.
+	if p.HandlePrivate(ctx, dm(3, "StartGame CgADBAADXgADUTNMUuHiHcI7QL00Ag")) {
+		t.Fatal("the giver gave their GIF away")
+	}
+	if !p.HandlePrivate(ctx, gifFrom(5, 703)) || !strings.Contains(last(h.replies2).text, "since AIZEN gave you theirs") {
+		t.Fatalf("new player's GIF: %+v", last(h.replies2))
+	}
+	if !p.HandlePrivate(ctx, dm(5, "WolvesWin CgADBAADXgADUTNMUuHiHcI7QL00Ag")) {
+		t.Fatal("new player's choice")
+	}
+	if r := last(h.posts); r.thread != 205 || !strings.Contains(r.text, "/addgif WolvesWin CgADBAADXgADUTNMUuHiHcI7QL00Ag 5") ||
+		!strings.Contains(r.text, "Top #1") || r.buttons[0].Data != "done:5" {
+		t.Fatalf("request: %+v", r)
+	}
+	p.cmdStatus(ctx, &plugin.Call{Msg: &models.Message{}})
+	if s := last(h.replies); !strings.Contains(s, "gave their GIF to") || !strings.Contains(s, "(from ") {
+		t.Fatalf("status: %q", s)
+	}
+}
+
+func TestRandomGifNo(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}})
+	p.HandlePrivate(ctx, gifFrom(5, 701))
+	press(p, 99, false, "xno:5")
+	if !strings.Contains(last(h.edits).text, "Not a transferred") || p.invite(ctx, 5) != nil {
+		t.Fatalf("no: %+v", last(h.edits))
+	}
+}
+
+func TestTransferCommand(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}})
+	ticket := &plugin.Ticket{UserID: 5, ThreadID: 205, Name: "Newbie"}
+
+	n := len(h.posts)
+	p.cmdTransfer(ctx, &plugin.Call{Msg: &models.Message{}, Ticket: ticket})
+	if len(h.posts) != n+1 || len(last(h.posts).buttons) != 4 || last(h.posts).thread != 205 {
+		t.Fatalf("buttons in ticket: %+v", h.posts)
+	}
+	for args, want := range map[string]string{
+		"":    "Usage", // not in a ticket
+		"x 5": "Usage",
+		"1 5": "one of this week",
+		"5 5": "themselves",
+		"3 2": "already has a top-player GIF",
+	} {
+		p.cmdTransfer(ctx, &plugin.Call{Msg: &models.Message{}, Args: args})
+		if !strings.Contains(last(h.replies), want) {
+			t.Fatalf("%q: %q", args, last(h.replies))
+		}
+	}
+	p.cmdTransfer(ctx, &plugin.Call{Msg: &models.Message{}, Args: "4", Ticket: ticket})
+	if r := last(h.replies); !strings.Contains(r, "GIF transferred") || !strings.Contains(r, "#2") || len(h.dms[5]) != 1 {
+		t.Fatalf("transfer: %q", r)
+	}
+	// An unreachable new player can be invited again from their ticket once they start the bot.
+	h.unreach[6] = true
+	p.cmdTransfer(ctx, &plugin.Call{Msg: &models.Message{}, Args: "3 6"})
+	if !strings.Contains(last(h.replies), "hasn't started the bot") {
+		t.Fatalf("unreachable: %q", last(h.replies))
+	}
+	h.unreach[6] = false
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "6"})
+	if !strings.Contains(last(h.replies), "invited ✅") || len(h.dms[6]) != 1 {
+		t.Fatalf("re-invite: %q", last(h.replies))
+	}
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "3"})
+	if !strings.Contains(last(h.replies), "gave their GIF to") {
+		t.Fatalf("giver: %q", last(h.replies))
+	}
+}
+
+func TestPlayerGivesGifAway(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	h.stats.group.TopPlayers[0].Player.Username = "melat_w" // Melat (#4) isn't top 3 but is on the list
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}})
+	if b := h.buttons[3]; len(b) != 1 || b[0].Data != "give" {
+		t.Fatalf("invite buttons: %+v", b)
+	}
+	inviteID := p.invite(ctx, 3).Msgs[0]
+
+	if p.HandlePrivate(ctx, dm(3, "@newbie")) {
+		t.Fatal("before pressing Give, a username is an ordinary message")
+	}
+	press(p, 3, true, "give")
+	if !strings.Contains(last(h.dms[3]), "Who should get your top-player GIF") || h.buttons[3][0].Data != "givecancel" {
+		t.Fatalf("give prompt: %q", last(h.dms[3]))
+	}
+	for who, want := range map[string]string{
+		"@nobody_here": "I don't know @nobody_here",
+		"8":            "isn't a Black Werewolf player",
+		"3":            "That's you",
+		"2":            "already has a top-player GIF",
+	} {
+		if !p.HandlePrivate(ctx, dm(3, who)) || !strings.Contains(last(h.replies2).text, want) {
+			t.Fatalf("%q: %q", who, last(h.replies2).text)
+		}
+	}
+	if p.HandlePrivate(ctx, dm(3, "can I ask something else?")) {
+		t.Fatal("ordinary messages still reach the ticket while giving")
+	}
+	if !p.HandlePrivate(ctx, dm(3, "@melat_w")) || last(h.replies2).buttons[0].Data != "giveto:1" {
+		t.Fatalf("username from the top list: %+v", last(h.replies2))
+	}
+	if !p.HandlePrivate(ctx, dm(3, "@Newbie")) {
+		t.Fatal("known username")
+	}
+	confirm := last(h.replies2)
+	if !strings.Contains(confirm.text, "Newbie") || confirm.buttons[0].Data != "giveto:5" {
+		t.Fatalf("confirm: %+v", confirm)
+	}
+
+	n := len(h.edits)
+	if got := press(p, 3, true, "giveto:5"); got != "Transferred" {
+		t.Fatalf("giveto: %q", got)
+	}
+	if e := h.edits[n]; e.chat != 3 || e.msg != inviteID || !strings.Contains(e.text, "transferred to <b>Newbie</b>") {
+		t.Fatalf("invite edit: %+v", e)
+	}
+	if e := last(h.edits); !strings.Contains(e.text, "Done! <b>Newbie</b> gets your top-player GIF") {
+		t.Fatalf("confirm edit: %+v", e)
+	}
+	if !strings.Contains(last(h.dms[5]), "gave you their top-player GIF") || len(h.buttons[5]) != 0 {
+		t.Fatalf("new player's invite: %q %+v", last(h.dms[5]), h.buttons[5])
+	}
+	if !strings.Contains(last(h.posts).text, "gave their top-player GIF away themselves") {
+		t.Fatalf("admin note: %+v", last(h.posts))
+	}
+	if got := press(p, 3, true, "give"); !strings.Contains(got, "already gave your GIF") {
+		t.Fatalf("again: %q", got)
+	}
+	if got := press(p, 5, true, "give"); !strings.Contains(got, "can't be passed on") {
+		t.Fatalf("re-gift: %q", got)
+	}
+}
+
+func TestGiveCancelAndLateStart(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	h.unreach[4] = true
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}})
+	press(p, 3, true, "give")
+	press(p, 3, true, "givecancel")
+	if !strings.Contains(last(h.edits).text, "stays yours") || p.HandlePrivate(ctx, dm(3, "@newbie")) {
+		t.Fatal("cancel")
+	}
+	// Giving to someone who hasn't started the bot: the giver is told to have them start it.
+	h.unreach[6] = true
+	press(p, 3, true, "give")
+	press(p, 3, true, "giveto:6")
+	if d := last(h.dms[3]); !strings.Contains(d, "hasn't started me yet") || !strings.Contains(d, "@bwwhelperbot") {
+		t.Fatalf("unreachable recipient: %q", d)
+	}
+	h.unreach[6] = false
+	if p.HandlePrivate(ctx, dm(6, "hi")) || len(h.dms[6]) != 1 || !strings.Contains(last(h.dms[3]), "has started me") {
+		t.Fatalf("recipient starts later: %v / %q", h.dms[6], last(h.dms[3]))
+	}
+	// Zephyr couldn't be invited; their first message to the bot sends the invitation.
+	h.unreach[4] = false
+	if p.HandlePrivate(ctx, dm(4, "hello")) || len(h.dms[4]) != 1 || !p.invite(ctx, 4).Reachable {
+		t.Fatalf("late start: %v", h.dms[4])
 	}
 }

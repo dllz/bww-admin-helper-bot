@@ -6,6 +6,12 @@
 // Werewolf bot itself (so no list here goes out of date). The admins then get a ready command:
 //
 //	/addgif <Purpose> <GifHash> <UserID>
+//
+// A top player may give their GIF to someone else. When a player who isn't invited sends the bot
+// a GIF, the admins are asked in their ticket whether one of the top players gave it to them
+// (buttons per top player); /transfergif does the same by hand. A top player can also give it away
+// themselves: the invitation has a button for that, and they send the other player's @username or ID.
+// A transfer edits the giver's invitation to say so and invites the new player instead.
 package topgifs
 
 import (
@@ -32,6 +38,7 @@ const (
 	keySchedule  = "schedule" // "<weekday> <hour>" in UTC
 	keyThread    = "thread"   // topic for admin requests (0 = General)
 	invitePrefix = "invite:"
+	askedPrefix  = "asked:" // asked:<user id> = round in which the admins were asked about their GIF
 	topN         = 3
 	gifGroup     = "@blackwerewolfgifs"
 	defaultDay   = time.Monday
@@ -39,8 +46,10 @@ const (
 )
 
 var (
-	reHash    = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
-	rePurpose = regexp.MustCompile(`^[A-Za-z]{3,40}$`) // e.g. StartGame; the Werewolf bot checks the exact name
+	reUsername = regexp.MustCompile(`^@?([A-Za-z][A-Za-z0-9_]{3,31})$`)
+	reUserID   = regexp.MustCompile(`^[0-9]{1,15}$`)
+	reHash     = regexp.MustCompile(`^[A-Za-z0-9_-]{20,200}$`)
+	rePurpose  = regexp.MustCompile(`^[A-Za-z]{3,40}$`) // e.g. StartGame; the Werewolf bot checks the exact name
 )
 
 // formatHelp explains what to send. Purposes come from the Werewolf bot, so nothing here goes stale.
@@ -63,7 +72,19 @@ type Invite struct {
 	Ignore    bool      `json:"ignore,omitempty"` // the player said their GIFs aren't picks this week
 	Done      bool      `json:"done,omitempty"`
 	DoneBy    string    `json:"done_by,omitempty"`
+	Group     string    `json:"group,omitempty"`
+	Msgs      []int     `json:"msgs,omitempty"`   // the bot's DMs about the GIF, edited if it's transferred
+	Giving    bool      `json:"giving,omitempty"` // waiting for the @username or ID of who gets their GIF
+
+	// A transferred GIF: the giver's invitation keeps To*, the new player's gets From*.
+	ToID     int64  `json:"to_id,omitempty"`
+	ToName   string `json:"to_name,omitempty"`
+	FromID   int64  `json:"from_id,omitempty"`
+	FromName string `json:"from_name,omitempty"`
 }
+
+// open reports whether the GIF can still be chosen or given away.
+func (inv *Invite) open() bool { return inv.Hash == "" && inv.ToID == 0 }
 
 // Plugin implements plugin.Plugin, plugin.PrivateHandler and plugin.CallbackHandler.
 type Plugin struct {
@@ -87,6 +108,9 @@ func (p *Plugin) Commands() []plugin.Command {
 			Help: "/settopgifs &lt;day&gt; &lt;hour UTC&gt;: when each week's top players are picked (admins)"},
 		{Name: "settopgifhere", Description: "Post GIF requests in this topic", AdminOnly: true, Handle: p.cmdHere,
 			Help: "/settopgifhere: post GIF requests in this topic (admins)"},
+		{Name: "transfergif", Description: "A top player gave their GIF to someone: /transfergif [from] [to]", AdminOnly: true, Handle: p.cmdTransfer,
+			Help: "/transfergif [from id] [to id]: a top player gave their GIF to someone else. In the new player's ticket, " +
+				"no IDs shows a button per top player (admins)"},
 	}
 }
 
@@ -169,12 +193,14 @@ func (p *Plugin) startRound(ctx context.Context, round string) error {
 	if g == nil {
 		return errors.New("the stats API doesn't know the Werewolf group")
 	}
-	old, err := p.h.Data().List(ctx, invitePrefix) // forget last round's invitations
-	if err != nil {
-		return err
-	}
-	for k := range old {
-		_ = p.h.Data().Delete(ctx, k)
+	for _, prefix := range []string{invitePrefix, askedPrefix} { // forget last round's invitations
+		old, err := p.h.Data().List(ctx, prefix)
+		if err != nil {
+			return err
+		}
+		for k := range old {
+			_ = p.h.Data().Delete(ctx, k)
+		}
 	}
 
 	top := g.SortedTop()
@@ -201,13 +227,28 @@ func (p *Plugin) startRound(ctx context.Context, round string) error {
 
 // inviteOne DMs one top player and saves their invitation.
 func (p *Plugin) inviteOne(ctx context.Context, round string, rank int, tp bww.TopPlayer, group string) (*Invite, error) {
-	inv := &Invite{Round: round, UserID: tp.Player.TelegramID, Name: tp.Player.Name, Rank: rank, Games: tp.Games}
-	err := p.h.SendPrivate(ctx, inv.UserID, inviteText(inv, group))
-	inv.Reachable = err == nil
-	if err != nil && !errors.Is(err, plugin.ErrCannotMessage) {
+	inv := &Invite{Round: round, UserID: tp.Player.TelegramID, Name: tp.Player.Name, Rank: rank, Games: tp.Games, Group: group}
+	return inv, p.sendInvite(ctx, inv)
+}
+
+// sendInvite DMs the invitation (the giver's or the new player's) and saves it.
+func (p *Plugin) sendInvite(ctx context.Context, inv *Invite) error {
+	id, err := p.h.SendPrivate(ctx, inv.UserID, inviteText(inv), inviteButtons(inv)...)
+	inv.Reachable, inv.Msgs = err == nil, nil
+	if err == nil {
+		inv.Msgs = []int{id}
+	} else if !errors.Is(err, plugin.ErrCannotMessage) {
 		p.h.Log().Warn("invite top player", "user", inv.UserID, "err", err)
 	}
-	return inv, p.save(ctx, inv)
+	return p.save(ctx, inv)
+}
+
+// inviteButtons lets a top player give their GIF away (not one who was given it).
+func inviteButtons(inv *Invite) []plugin.Button {
+	if inv.FromID != 0 {
+		return nil
+	}
+	return []plugin.Button{{Text: "🎁 Give my GIF to someone else", Data: "give"}}
 }
 
 func inviteLine(inv *Invite) string {
@@ -215,21 +256,43 @@ func inviteLine(inv *Invite) string {
 	if !inv.Reachable {
 		state = "hasn't started the bot ❌ (ask them to message the bot, then use /topgifsnow in their ticket)"
 	}
-	return fmt.Sprintf("#%d %s (%d games): %s", inv.Rank, mention(inv.UserID, inv.Name), inv.Games, state)
+	return who(inv) + ": " + state
 }
 
-func inviteText(inv *Invite, group string) string {
-	return fmt.Sprintf("🏆 Congratulations! You're <b>#%d</b> of this week's top players in %s with %d games.\n\n"+
-		"You can choose a personal GIF that the Werewolf bot shows for you.\n\n%s\n\n"+
-		"/gif shows this again.",
-		inv.Rank, html.EscapeString(group), inv.Games, formatHelp)
+// who is "#rank Name (N games)", or "#rank Name (from Giver)" for a transferred GIF.
+func who(inv *Invite) string {
+	if inv.FromID != 0 {
+		return fmt.Sprintf("#%d %s (from %s)", inv.Rank, mention(inv.UserID, inv.Name), mention(inv.FromID, inv.FromName))
+	}
+	return fmt.Sprintf("#%d %s (%d games)", inv.Rank, mention(inv.UserID, inv.Name), inv.Games)
+}
+
+func groupName(inv *Invite) string {
+	if inv.Group == "" {
+		return "the group"
+	}
+	return html.EscapeString(inv.Group)
+}
+
+func inviteText(inv *Invite) string {
+	head := fmt.Sprintf("🏆 Congratulations! You're <b>#%d</b> of this week's top players in %s with %d games.",
+		inv.Rank, groupName(inv), inv.Games)
+	if inv.FromID != 0 {
+		head = fmt.Sprintf("🎁 Good news! %s, <b>#%d</b> of this week's top players in %s, gave you their top-player GIF.",
+			html.EscapeString(displayName(inv.FromID, inv.FromName)), inv.Rank, groupName(inv))
+	}
+	return head + "\n\nYou can choose a personal GIF that the Werewolf bot shows for you.\n\n" + formatHelp + "\n\n/gif shows this again."
+}
+
+func displayName(userID int64, n string) string {
+	if n == "" {
+		return strconv.FormatInt(userID, 10)
+	}
+	return n
 }
 
 func mention(userID int64, n string) string {
-	if n == "" {
-		n = strconv.FormatInt(userID, 10)
-	}
-	return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, userID, html.EscapeString(n))
+	return fmt.Sprintf(`<a href="tg://user?id=%d">%s</a>`, userID, html.EscapeString(displayName(userID, n)))
 }
 
 func key(userID int64) string { return invitePrefix + strconv.FormatInt(userID, 10) }
@@ -262,26 +325,49 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		return false
 	}
 	inv := p.invite(ctx, m.From.ID)
-	if inv == nil || inv.Hash != "" {
-		return false // not a top player, or they've already claimed their GIF: an ordinary message
+	if inv == nil {
+		return isGIF(m) && p.askTransfer(ctx, m)
+	}
+	if !inv.open() {
+		return false // they've claimed their GIF or given it away: an ordinary message
+	}
+	if !inv.Reachable { // they couldn't be invited before; now they've started the bot
+		if p.sendInvite(ctx, inv) == nil && inv.Reachable && inv.FromID != 0 {
+			_, _ = p.h.SendPrivate(ctx, inv.FromID, "✅ <b>"+html.EscapeString(displayName(inv.UserID, inv.Name))+
+				"</b> has started me and got the instructions for your GIF.")
+		}
 	}
 	fields := strings.Fields(m.Text)
+	if inv.Giving && len(fields) == 1 && (reUsername.MatchString(fields[0]) || reUserID.MatchString(fields[0])) &&
+		!strings.HasPrefix(fields[0], "/") {
+		p.h.Relay(ctx, m)
+		p.pickRecipient(ctx, inv, m, fields[0])
+		return true
+	}
 	switch {
 	case isGIF(m) && !inv.Ignore:
 		// Staff see the GIF in the ticket as usual. The Werewolf bot needs the hash, so the bot
 		// answers the GIF with the format, and the player can say it wasn't meant as their pick.
 		p.h.Relay(ctx, m)
-		_ = p.h.ReplyPrivate(ctx, m, fmt.Sprintf("🏆 I assume this is for your top-player GIF, since you're #%d this week! "+
-			"The Werewolf bot needs the GIF's <b>hash</b> rather than the GIF itself.\n\n%s", inv.Rank, formatHelp),
+		why := fmt.Sprintf("since you're #%d this week", inv.Rank)
+		if inv.FromID != 0 {
+			why = "since " + html.EscapeString(displayName(inv.FromID, inv.FromName)) + " gave you theirs"
+		}
+		id, err := p.h.ReplyPrivate(ctx, m, fmt.Sprintf("🏆 I assume this is for your top-player GIF, %s! "+
+			"The Werewolf bot needs the GIF's <b>hash</b> rather than the GIF itself.\n\n%s", why, formatHelp),
 			plugin.Button{Text: "🙈 Not for my top-player GIF, ignore", Data: "ignore"})
+		if err == nil {
+			inv.Msgs = append(inv.Msgs, id)
+			_ = p.save(ctx, inv)
+		}
 		return true
 	case len(fields) == 1 && (strings.EqualFold(fields[0], "/gif") || strings.HasPrefix(strings.ToLower(fields[0]), "/gif@")):
-		_ = p.h.SendPrivate(ctx, inv.UserID, formatHelp)
+		_, _ = p.h.SendPrivate(ctx, inv.UserID, formatHelp)
 		return true
 	case len(fields) == 2 && rePurpose.MatchString(fields[0]) && reHash.MatchString(fields[1]):
 		return p.accept(ctx, inv, m, fields[0], fields[1])
 	case len(fields) == 1 && reHash.MatchString(fields[0]) && strings.HasPrefix(fields[0], "CgA"):
-		_ = p.h.SendPrivate(ctx, inv.UserID, "Got the hash. Now send it again with the purpose in front, like:\n<code>StartGame "+
+		_, _ = p.h.SendPrivate(ctx, inv.UserID, "Got the hash. Now send it again with the purpose in front, like:\n<code>StartGame "+
 			html.EscapeString(fields[0])+"</code>\nThe Werewolf bot lists every purpose in its /addgif help.")
 		return true
 	}
@@ -299,7 +385,7 @@ func (p *Plugin) accept(ctx context.Context, inv *Invite, m *models.Message, pur
 	if !p.submit(ctx, inv) {
 		return true
 	}
-	_ = p.h.SendPrivate(ctx, inv.UserID, fmt.Sprintf("✅ Thanks! Your GIF for <b>%s</b> was sent to the admins. "+
+	_, _ = p.h.SendPrivate(ctx, inv.UserID, fmt.Sprintf("✅ Thanks! Your GIF for <b>%s</b> was sent to the admins. "+
 		"I'll let you know when it's added.", html.EscapeString(purpose)))
 	return true
 }
@@ -309,16 +395,20 @@ func (p *Plugin) submit(ctx context.Context, inv *Invite) bool {
 	inv.Submitted, inv.Done, inv.DoneBy = p.h.Now(), false, ""
 	if err := p.save(ctx, inv); err != nil {
 		p.h.Log().Error("save gif choice", "err", err)
-		_ = p.h.SendPrivate(ctx, inv.UserID, "⚠️ Something went wrong, please try again.")
+		_, _ = p.h.SendPrivate(ctx, inv.UserID, "⚠️ Something went wrong, please try again.")
 		return false
 	}
 	// The command goes in the player's ticket; General (or /settopgifhere) only if there's no ticket.
-	thread := p.thread(ctx)
-	if t, err := p.h.TicketByUser(ctx, inv.UserID); err == nil && t != nil && t.ThreadID != 0 {
-		thread = t.ThreadID
-	}
-	_ = p.h.Post(ctx, thread, requestText(inv), doneButton(inv))
+	_ = p.h.Post(ctx, p.ticketThread(ctx, inv.UserID), requestText(inv), doneButton(inv))
 	return true
+}
+
+// ticketThread is the user's ticket topic, or the GIF requests topic if they have none.
+func (p *Plugin) ticketThread(ctx context.Context, userID int64) int {
+	if t, err := p.h.TicketByUser(ctx, userID); err == nil && t != nil && t.ThreadID != 0 {
+		return t.ThreadID
+	}
+	return p.thread(ctx)
 }
 
 func doneButton(inv *Invite) plugin.Button {
@@ -327,8 +417,12 @@ func doneButton(inv *Invite) plugin.Button {
 
 // requestText is the ready /addgif command for one choice.
 func requestText(inv *Invite) string {
-	s := fmt.Sprintf("🏆 Top #%d %s (<code>%d</code>) chose a GIF for <b>%s</b>:\n<code>/addgif %s %s %d</code>",
-		inv.Rank, mention(inv.UserID, inv.Name), inv.UserID, html.EscapeString(inv.Purpose),
+	from := ""
+	if inv.FromID != 0 {
+		from = ", given " + mention(inv.FromID, inv.FromName) + "'s GIF,"
+	}
+	s := fmt.Sprintf("🏆 Top #%d %s (<code>%d</code>)%s chose a GIF for <b>%s</b>:\n<code>/addgif %s %s %d</code>",
+		inv.Rank, mention(inv.UserID, inv.Name), inv.UserID, from, html.EscapeString(inv.Purpose),
 		html.EscapeString(inv.Purpose), html.EscapeString(inv.Hash), inv.UserID)
 	if inv.Done {
 		s += "\n\n✅ Done by " + html.EscapeString(inv.DoneBy)
@@ -342,14 +436,22 @@ func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string 
 	switch {
 	case action == "ignore" && c.Private:
 		return p.ignore(ctx, c)
+	case (action == "give" || action == "givecancel" || action == "giveto") && c.Private:
+		return p.givePressed(ctx, c, action, arg)
 	case action == "done" && c.InSupportGroup:
 		return p.markDone(ctx, c, arg)
+	case (action == "xfer" || action == "xno") && c.InSupportGroup:
+		return p.transferPressed(ctx, c, action, arg)
 	}
 	return ""
 }
 
 func (p *Plugin) ignore(ctx context.Context, c *plugin.Callback) string {
-	if inv := p.invite(ctx, c.UserID); inv != nil && !inv.Ignore {
+	inv := p.invite(ctx, c.UserID)
+	if inv != nil && inv.ToID != 0 {
+		return "You gave your GIF to someone else this week."
+	}
+	if inv != nil && !inv.Ignore {
 		inv.Ignore = true
 		if err := p.save(ctx, inv); err != nil {
 			p.h.Log().Error("save ignore", "err", err)
@@ -383,7 +485,7 @@ func (p *Plugin) markDone(ctx context.Context, c *plugin.Callback, arg string) s
 		return "⚠️ Could not save, please try again."
 	}
 	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, requestText(inv))
-	_ = p.h.SendPrivate(ctx, inv.UserID, "✅ The admins have added your GIF. Enjoy! 🎉")
+	_, _ = p.h.SendPrivate(ctx, inv.UserID, "✅ The admins have added your GIF. Enjoy! 🎉")
 	return "Marked as done"
 }
 
@@ -409,11 +511,18 @@ func (p *Plugin) cmdStatus(ctx context.Context, c *plugin.Call) {
 			invs = append(invs, inv)
 		}
 	}
-	sort.Slice(invs, func(i, j int) bool { return invs[i].Rank < invs[j].Rank })
+	sort.Slice(invs, func(i, j int) bool { // by rank, the giver before whoever they gave it to
+		if invs[i].Rank != invs[j].Rank {
+			return invs[i].Rank < invs[j].Rank
+		}
+		return invs[i].FromID == 0 && invs[j].FromID != 0
+	})
 	lines := []string{"🏆 <b>Top player GIFs</b>"}
 	for _, inv := range invs {
 		state := "waiting for their choice"
 		switch {
+		case inv.ToID != 0:
+			state = "🎁 gave their GIF to " + mention(inv.ToID, inv.ToName)
 		case inv.Done:
 			state = "✅ GIF added by " + html.EscapeString(inv.DoneBy)
 		case inv.Hash != "":
@@ -422,7 +531,11 @@ func (p *Plugin) cmdStatus(ctx context.Context, c *plugin.Call) {
 		case !inv.Reachable:
 			state = "hasn't started the bot"
 		}
-		lines = append(lines, fmt.Sprintf("#%d %s: %s", inv.Rank, mention(inv.UserID, inv.Name), state))
+		name := mention(inv.UserID, inv.Name)
+		if inv.FromID != 0 {
+			name += " (from " + mention(inv.FromID, inv.FromName) + ")"
+		}
+		lines = append(lines, fmt.Sprintf("#%d %s: %s", inv.Rank, name, state))
 	}
 	lines = append(lines, "Next pick: "+next.Format("Mon 2 Jan 15:04 UTC"))
 	p.h.Reply(ctx, c.Msg, strings.Join(lines, "\n"))
@@ -454,6 +567,20 @@ func (p *Plugin) cmdNow(ctx context.Context, c *plugin.Call) {
 
 // inviteUser (re)invites one player if they're in the current top players and haven't claimed their GIF.
 func (p *Plugin) inviteUser(ctx context.Context, round string, userID int64) string {
+	if old := p.invite(ctx, userID); old != nil {
+		switch {
+		case old.ToID != 0:
+			return fmt.Sprintf("%s gave their GIF to %s this week.", mention(userID, old.Name), mention(old.ToID, old.ToName))
+		case old.FromID != 0 && old.Hash != "":
+			return fmt.Sprintf("%s already chose their GIF this week (%s).", mention(userID, old.Name), html.EscapeString(old.Purpose))
+		case old.FromID != 0: // given a GIF: send the invitation again
+			if err := p.sendInvite(ctx, old); err != nil {
+				p.h.Log().Error("save invite", "err", err)
+				return "⚠️ Could not save the invitation."
+			}
+			return inviteLine(old)
+		}
+	}
 	stats, gid := p.h.Stats(), p.h.WerewolfGroup()
 	if stats == nil || gid == 0 {
 		return "⚠️ Needs the stats API and /setgroup."
@@ -481,6 +608,309 @@ func (p *Plugin) inviteUser(ctx context.Context, round string, userID int64) str
 		return inviteLine(inv)
 	}
 	return fmt.Sprintf("<code>%d</code> isn't in this week's top %d.", userID, topN)
+}
+
+// --- transfers -------------------------------------------------------------------
+
+// givers are this week's top players whose GIF is still open, by rank.
+func (p *Plugin) givers(ctx context.Context) []Invite {
+	raw, err := p.h.Data().List(ctx, invitePrefix)
+	if err != nil {
+		return nil
+	}
+	var out []Invite
+	for _, v := range raw {
+		var inv Invite
+		if json.Unmarshal([]byte(v), &inv) == nil && inv.FromID == 0 && inv.open() {
+			out = append(out, inv)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Rank < out[j].Rank })
+	return out
+}
+
+// askTransfer handles a GIF from a player who isn't invited: it goes to their ticket as usual and,
+// while a top player's GIF is still open, the admins are asked (once a round) whether one of them
+// gave it away. It reports whether it took the message.
+func (p *Plugin) askTransfer(ctx context.Context, m *models.Message) bool {
+	round, ok, err := p.h.Data().Get(ctx, keyRound)
+	if err != nil || !ok {
+		return false
+	}
+	givers := p.givers(ctx)
+	if len(givers) == 0 {
+		return false
+	}
+	k := askedPrefix + strconv.FormatInt(m.From.ID, 10)
+	if v, _, _ := p.h.Data().Get(ctx, k); v == round {
+		return false
+	}
+	if err := p.h.Data().Set(ctx, k, round); err != nil {
+		return false
+	}
+	p.h.Relay(ctx, m)
+	name := strings.TrimSpace(m.From.FirstName + " " + m.From.LastName)
+	_ = p.h.Post(ctx, p.ticketThread(ctx, m.From.ID), askText(m.From.ID, name), transferButtons(givers, m.From.ID)...)
+	return true
+}
+
+func askText(userID int64, n string) string {
+	return "🎁 " + mention(userID, n) + " sent a GIF but isn't one of this week's top players. " +
+		"Did a top player give them their GIF? Pick who, and they'll be taken through choosing it."
+}
+
+func transferButtons(givers []Invite, to int64) []plugin.Button {
+	bs := make([]plugin.Button, 0, len(givers)+1)
+	for _, g := range givers {
+		bs = append(bs, plugin.Button{Text: fmt.Sprintf("🎁 #%d %s", g.Rank, short(displayName(g.UserID, g.Name), 14)),
+			Data: fmt.Sprintf("xfer:%d:%d", g.UserID, to)})
+	}
+	return append(bs, plugin.Button{Text: "✖️ No", Data: fmt.Sprintf("xno:%d", to)})
+}
+
+func short(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+// transferPressed handles the admins' answer to askText.
+func (p *Plugin) transferPressed(ctx context.Context, c *plugin.Callback, action, arg string) string {
+	if !p.h.IsAdmin(ctx, c.UserID) {
+		return "Only admins can transfer GIFs."
+	}
+	if action == "xno" {
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "🎞 Not a transferred top-player GIF ("+html.EscapeString(c.UserName)+").")
+		return "OK"
+	}
+	a, b, _ := strings.Cut(arg, ":")
+	from, err1 := strconv.ParseInt(a, 10, 64)
+	to, err2 := strconv.ParseInt(b, 10, 64)
+	if err1 != nil || err2 != nil {
+		return ""
+	}
+	inv, err := p.transfer(ctx, from, to, "")
+	if err != nil {
+		return err.Error()
+	}
+	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "🎁 GIF transferred by "+html.EscapeString(c.UserName)+":\n"+inviteLine(inv))
+	return "Transferred"
+}
+
+// transfer gives top player from's GIF to player to: the giver's invitation is edited to say so
+// and the new player is invited. Errors are plain text for the admins.
+func (p *Plugin) transfer(ctx context.Context, fromID, toID int64, name string) (*Invite, error) {
+	if fromID == toID {
+		return nil, errors.New("a player can't give their GIF to themselves")
+	}
+	from := p.invite(ctx, fromID)
+	if from == nil || from.FromID != 0 {
+		return nil, fmt.Errorf("%d isn't one of this week's top players", fromID)
+	}
+	giver := displayName(fromID, from.Name)
+	switch {
+	case from.ToID != 0:
+		return nil, fmt.Errorf("%s already gave their GIF to %s", giver, displayName(from.ToID, from.ToName))
+	case from.Hash != "":
+		return nil, fmt.Errorf("%s already chose their GIF this week", giver)
+	}
+	if old := p.invite(ctx, toID); old != nil {
+		return nil, fmt.Errorf("%s already has a top-player GIF this week", displayName(toID, old.Name))
+	}
+	if t, err := p.h.TicketByUser(ctx, toID); err == nil && t != nil && t.Name != "" {
+		name = t.Name
+	}
+	from.ToID, from.ToName, from.Giving = toID, name, false
+	if err := p.save(ctx, from); err != nil {
+		p.h.Log().Error("save transfer", "err", err)
+		return nil, errors.New("could not save, please try again")
+	}
+	note := fmt.Sprintf("🎁 Your top-player GIF this week was transferred to <b>%s</b>, so this no longer applies. Thanks for sharing!",
+		html.EscapeString(displayName(toID, name)))
+	for _, id := range from.Msgs {
+		_ = p.h.Edit(ctx, fromID, id, note)
+	}
+	inv := &Invite{Round: from.Round, UserID: toID, Name: name, Rank: from.Rank, Group: from.Group, FromID: fromID, FromName: from.Name}
+	if err := p.sendInvite(ctx, inv); err != nil {
+		p.h.Log().Error("save transferred invite", "err", err)
+		return nil, errors.New("could not save the new invitation, please try again")
+	}
+	return inv, nil
+}
+
+// cmdTransfer: /transfergif <from> <to>; in the new player's ticket /transfergif <from>, or no
+// arguments for a button per top player.
+func (p *Plugin) cmdTransfer(ctx context.Context, c *plugin.Call) {
+	const usage = "Usage: /transfergif &lt;from user id&gt; &lt;to user id&gt;, or in the new player's ticket " +
+		"/transfergif [from user id]."
+	f := strings.Fields(c.Args)
+	ids := make([]int64, len(f))
+	for i, s := range f {
+		id, err := strconv.ParseInt(s, 10, 64)
+		if err != nil {
+			p.h.Reply(ctx, c.Msg, usage)
+			return
+		}
+		ids[i] = id
+	}
+	var from, to int64
+	switch {
+	case len(ids) == 2:
+		from, to = ids[0], ids[1]
+	case len(ids) == 1 && c.Ticket != nil:
+		from, to = ids[0], c.Ticket.UserID
+	case len(ids) == 0 && c.Ticket != nil:
+		givers := p.givers(ctx)
+		if len(givers) == 0 {
+			p.h.Reply(ctx, c.Msg, "No top player has a GIF left to give this week.")
+			return
+		}
+		_ = p.h.Post(ctx, c.Ticket.ThreadID, askText(c.Ticket.UserID, c.Ticket.Name), transferButtons(givers, c.Ticket.UserID)...)
+		return
+	default:
+		p.h.Reply(ctx, c.Msg, usage)
+		return
+	}
+	inv, err := p.transfer(ctx, from, to, "")
+	if err != nil {
+		p.h.Reply(ctx, c.Msg, "⚠️ "+html.EscapeString(err.Error())+".")
+		return
+	}
+	p.h.Reply(ctx, c.Msg, "🎁 GIF transferred:\n"+inviteLine(inv))
+}
+
+// --- a top player gives their GIF away themselves ------------------------------------
+
+// givePressed handles the player's buttons: start giving, cancel, and confirm a recipient.
+func (p *Plugin) givePressed(ctx context.Context, c *plugin.Callback, action, arg string) string {
+	inv := p.invite(ctx, c.UserID)
+	switch {
+	case inv == nil:
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "This top-player GIF is from an earlier week.")
+		return "That's from an earlier week."
+	case inv.ToID != 0:
+		return "You already gave your GIF to " + displayName(inv.ToID, inv.ToName) + "."
+	case inv.Hash != "":
+		return "You already chose your GIF this week."
+	case inv.FromID != 0:
+		return "A GIF you were given can't be passed on."
+	}
+	switch action {
+	case "give":
+		inv.Giving = true
+		if err := p.save(ctx, inv); err != nil {
+			return "⚠️ Could not save, please try again."
+		}
+		_, _ = p.h.SendPrivate(ctx, inv.UserID, "🎁 Who should get your top-player GIF? Send me their <b>@username</b> "+
+			"or <b>Telegram ID</b>. They should be a player in "+groupName(inv)+", and they need to have messaged me "+
+			"at least once so I can reach them.", cancelButton())
+		return "OK"
+	case "givecancel":
+		inv.Giving = false
+		_ = p.save(ctx, inv)
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "👍 OK, your GIF stays yours.")
+		return "Cancelled"
+	}
+	to, err := strconv.ParseInt(arg, 10, 64) // giveto:<id>
+	if err != nil {
+		return ""
+	}
+	name := ""
+	if t, err := p.h.TicketByUser(ctx, to); err == nil && t != nil {
+		name = t.Name
+	}
+	got, err := p.transfer(ctx, inv.UserID, to, name)
+	if err != nil {
+		return "⚠️ " + err.Error()
+	}
+	if !got.Reachable {
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, fmt.Sprintf("🎁 Your GIF now goes to <b>%s</b>.", html.EscapeString(displayName(to, got.Name))))
+		_, _ = p.h.SendPrivate(ctx, inv.UserID, fmt.Sprintf("⚠️ <b>%s</b> hasn't started me yet, so I can't send them the "+
+			"instructions. Please tell them to open %s and press <b>Start</b>. As soon as they do, I'll take them "+
+			"through choosing the GIF and let you know.", html.EscapeString(displayName(to, got.Name)), p.botLink()))
+	} else {
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, fmt.Sprintf("🎁 Done! <b>%s</b> gets your top-player GIF; I've sent them "+
+			"the instructions. Thanks for sharing!", html.EscapeString(displayName(to, got.Name))))
+	}
+	_ = p.h.Post(ctx, p.ticketThread(ctx, inv.UserID), "🎁 "+mention(inv.UserID, inv.Name)+
+		" gave their top-player GIF away themselves:\n"+inviteLine(got))
+	return "Transferred"
+}
+
+// botLink is "@username" of this bot, or "the bot" if it isn't known.
+func (p *Plugin) botLink() string {
+	if u := p.h.BotUsername(); u != "" {
+		return "@" + html.EscapeString(u)
+	}
+	return "the bot"
+}
+
+func cancelButton() plugin.Button { return plugin.Button{Text: "✖️ Cancel", Data: "givecancel"} }
+
+// pickRecipient resolves the @username or ID a giving player sent and asks them to confirm.
+func (p *Plugin) pickRecipient(ctx context.Context, inv *Invite, m *models.Message, who string) {
+	to, name, msg := p.resolvePlayer(ctx, who)
+	if to == 0 {
+		_, _ = p.h.ReplyPrivate(ctx, m, msg, cancelButton())
+		return
+	}
+	if to == inv.UserID {
+		_, _ = p.h.ReplyPrivate(ctx, m, "That's you! Send the @username or ID of the player who should get your GIF.", cancelButton())
+		return
+	}
+	if old := p.invite(ctx, to); old != nil {
+		_, _ = p.h.ReplyPrivate(ctx, m, html.EscapeString(displayName(to, name))+
+			" already has a top-player GIF this week. Pick someone else, or cancel.", cancelButton())
+		return
+	}
+	_, _ = p.h.ReplyPrivate(ctx, m, fmt.Sprintf("Give your top-player GIF to %s (<code>%d</code>)? You can't undo this.",
+		mention(to, name), to),
+		plugin.Button{Text: "✅ Yes, give it", Data: fmt.Sprintf("giveto:%d", to)}, cancelButton())
+}
+
+// resolvePlayer turns "@username" or an ID into a Black Werewolf player. On failure the ID is 0
+// and msg says why (HTML).
+func (p *Plugin) resolvePlayer(ctx context.Context, who string) (id int64, name, msg string) {
+	stats := p.h.Stats()
+	if reUserID.MatchString(who) {
+		id, _ = strconv.ParseInt(who, 10, 64)
+		if t, err := p.h.TicketByUser(ctx, id); err == nil && t != nil {
+			name = t.Name
+		}
+	} else {
+		u := reUsername.FindStringSubmatch(who)[1]
+		if t, err := p.h.UserByUsername(ctx, u); err == nil && t != nil {
+			id, name = t.UserID, t.Name
+		} else if stats != nil && p.h.WerewolfGroup() != 0 { // the group's top list has usernames too
+			if g, err := stats.Group(ctx, p.h.WerewolfGroup()); err == nil && g != nil {
+				for _, tp := range g.TopPlayers {
+					if strings.EqualFold(tp.Player.Username, u) {
+						id, name = tp.Player.TelegramID, tp.Player.Name
+					}
+				}
+			}
+		}
+		if id == 0 {
+			return 0, "", "I don't know @" + html.EscapeString(u) + " yet: they haven't started me. Tell them to open " +
+				p.botLink() + " and press <b>Start</b>, then send their username again (or send their Telegram ID now)."
+		}
+	}
+	if stats != nil {
+		pl, err := stats.Player(ctx, id)
+		if err != nil {
+			return 0, "", "⚠️ I couldn't check that player right now, please try again in a bit."
+		}
+		if pl == nil {
+			return 0, "", "<code>" + strconv.FormatInt(id, 10) + "</code> isn't a Black Werewolf player I can find. " +
+				"Check the username or ID and send it again."
+		}
+		if name == "" {
+			name = pl.Name
+		}
+	}
+	return id, name, ""
 }
 
 var weekdays = map[string]time.Weekday{

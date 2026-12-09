@@ -106,22 +106,26 @@ type Host interface {
 	Reply(ctx context.Context, m *models.Message, text string)
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
 	Post(ctx context.Context, threadID int, text string, buttons ...Button) error
-	// SendPrivate sends an HTML message to a user's private chat with the bot.
-	// A copy is shown in the user's ticket, if they have one, so staff can see it.
-	SendPrivate(ctx context.Context, userID int64, text string, buttons ...Button) error
+	// SendPrivate sends an HTML message to a user's private chat with the bot and returns its ID
+	// (for Edit). A copy is shown in the user's ticket, if they have one, so staff can see it.
+	SendPrivate(ctx context.Context, userID int64, text string, buttons ...Button) (int, error)
 	// ReplyPrivate answers a user's private message (HTML). Like SendPrivate it is shown in their
 	// ticket, as a reply to the relayed copy of m when there is one.
-	ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...Button) error
+	ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...Button) (int, error)
 	// Edit replaces the text (HTML) and buttons of a message the bot sent. No buttons removes them.
 	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
 	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
 	Relay(ctx context.Context, m *models.Message)
 	// IsAdmin reports whether the user is an admin of the support group.
 	IsAdmin(ctx context.Context, userID int64) bool
+	// BotUsername is this bot's @username, without the @.
+	BotUsername() string
 	// WerewolfGroup is the group set with /setgroup (0 if not set).
 	WerewolfGroup() int64
 	TicketByThread(ctx context.Context, threadID int) (*Ticket, error)
 	TicketByUser(ctx context.Context, userID int64) (*Ticket, error)
+	// UserByUsername finds someone who has messaged the bot by @username (without the @), or nil.
+	UserByUsername(ctx context.Context, username string) (*Ticket, error)
 	// Stats is nil when the stats API isn't configured.
 	Stats() Stats
 	Data() KV

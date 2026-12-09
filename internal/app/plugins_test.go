@@ -68,7 +68,7 @@ type privatePlugin struct{ testPlugin }
 
 func (p *privatePlugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 	if m.Text == "mine" {
-		_ = p.h.SendPrivate(ctx, m.From.ID, "got it")
+		_, _ = p.h.SendPrivate(ctx, m.From.ID, "got it")
 		return true
 	}
 	return false
@@ -116,7 +116,7 @@ func TestPluginButtonsAndMirroredDMs(t *testing.T) {
 	}
 	ctx := context.Background()
 	e.handle(dm(10, "hi")) // Ann's ticket in topic 101
-	if err := p.h.SendPrivate(ctx, ann.ID, "pick one", plugin.Button{Text: "Yes", Data: "y"}); err != nil {
+	if id, err := p.h.SendPrivate(ctx, ann.ID, "pick one", plugin.Button{Text: "Yes", Data: "y"}); err != nil || id == 0 {
 		t.Fatal(err)
 	}
 	n := len(e.tg.sends)
@@ -130,7 +130,7 @@ func TestPluginButtonsAndMirroredDMs(t *testing.T) {
 	}
 
 	first := dm(10, "hi")
-	if err := p.h.ReplyPrivate(ctx, first, "about that"); err != nil {
+	if _, err := p.h.ReplyPrivate(ctx, first, "about that"); err != nil {
 		t.Fatal(err)
 	}
 	n = len(e.tg.sends)
