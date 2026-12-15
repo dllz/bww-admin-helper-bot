@@ -59,7 +59,7 @@ func TestPluginCommandsAreRouted(t *testing.T) {
 	if len(p.calls) != 1 || !strings.Contains(e.tg.lastSend(), "Only admins") {
 		t.Fatal("admin-only plugin command ran for a non-admin")
 	}
-	if len(e.app.PluginBotCommands()) != 2 {
+	if len(e.app.StaffBotCommands()) != len(coreList)+2 {
 		t.Fatal("plugin commands not listed")
 	}
 }

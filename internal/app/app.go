@@ -25,6 +25,7 @@ type Stats interface {
 	Group(ctx context.Context, chatID int64) (*bww.Group, error)
 	GamesPlayed(ctx context.Context, chatID int64) (int64, bool, error)
 	LiveGame(ctx context.Context, chatID int64) (*bww.LiveGame, error)
+	GamesSince(ctx context.Context, chatID int64, since time.Time) (*bww.GroupGames, error)
 }
 
 // App holds the bot's dependencies.
@@ -44,6 +45,8 @@ type App struct {
 	set   settings
 
 	startedAt time.Time
+	inline    bool     // inline mode is on in @BotFather
+	members   sync.Map // user id -> until when they count as a support group member
 
 	plugins    []plugin.Plugin
 	pluginCmds map[string]pluginCommand
@@ -95,6 +98,8 @@ func (a *App) Handle(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		a.onEdit(ctx, u.EditedMessage)
 	case u.CallbackQuery != nil:
 		a.onCallback(ctx, u.CallbackQuery)
+	case u.InlineQuery != nil:
+		a.onInline(ctx, u.InlineQuery)
 	}
 }
 
@@ -182,8 +187,13 @@ func (a *App) send(ctx context.Context, chatID int64, threadID int, text string,
 
 // reply answers a message in the same chat and topic.
 func (a *App) reply(ctx context.Context, m *models.Message, text string, html bool) {
+	a.replyWith(ctx, m, text, html, nil)
+}
+
+// replyWith is reply with buttons (nil for none).
+func (a *App) replyWith(ctx context.Context, m *models.Message, text string, html bool, markup models.ReplyMarkup) {
 	p := &bot.SendMessageParams{
-		ChatID: m.Chat.ID, Text: text,
+		ChatID: m.Chat.ID, Text: text, ReplyMarkup: markup,
 		ReplyParameters:    &models.ReplyParameters{MessageID: m.ID, AllowSendingWithoutReply: true},
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
 	}

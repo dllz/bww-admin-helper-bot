@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -49,6 +50,14 @@ type fakeTG struct {
 	own        map[int]string
 	markupEdit int
 	answers    []*bot.AnswerCallbackQueryParams
+	inline     []*bot.AnswerInlineQueryParams
+	outsiders  map[int64]bool // not in the support group
+	lookups    int
+}
+
+func (f *fakeTG) AnswerInlineQuery(_ context.Context, p *bot.AnswerInlineQueryParams) (bool, error) {
+	f.inline = append(f.inline, p)
+	return true, nil
 }
 
 func (f *fakeTG) AnswerCallbackQuery(_ context.Context, p *bot.AnswerCallbackQueryParams) (bool, error) {
@@ -171,6 +180,10 @@ func (f *fakeTG) PinChatMessage(_ context.Context, p *bot.PinChatMessageParams) 
 }
 
 func (f *fakeTG) GetChatMember(_ context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error) {
+	f.lookups++
+	if f.outsiders[p.UserID] {
+		return &models.ChatMember{Type: models.ChatMemberTypeLeft, Left: &models.ChatMemberLeft{}}, nil
+	}
 	if f.nonAdmins[p.UserID] {
 		return &models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{}}, nil
 	}
@@ -210,6 +223,9 @@ func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) {
 }
 func (s *fakeStats) GamesPlayed(context.Context, int64) (int64, bool, error) {
 	return 5, s.err == nil, s.err
+}
+func (s *fakeStats) GamesSince(context.Context, int64, time.Time) (*bww.GroupGames, error) {
+	return &bww.GroupGames{}, s.err
 }
 func (s *fakeStats) LiveGame(context.Context, int64) (*bww.LiveGame, error) { return nil, s.err }
 

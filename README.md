@@ -63,8 +63,14 @@ the small interface in `internal/plugin`.
     default to `/setcheckgames` (45), weeks to 1. The bot records the player's total games, and every
     7 days it reports how many they played that week against the target, in their ticket topic
     (or General). If the stats API is down at report time, the report waits until it's back.
-  - `/checks` lists running checks, `/cancelcheck [user id]` stops one, and `/setcheckgames <n>` (admins) sets the default.
-  - Games are counted across all groups, since the API gives a per-player total.
+  - `/stopcheckgames [user id]` stops a check (in a ticket topic the ID is optional; `/cancelcheck` does the same).
+  - `/lastgames [user id] [days]`: how many games a player finished in the group set with `/setgroup` in the last
+    7 days, or any number of days up to 90. In a ticket topic the ID is optional, so `/lastgames 14` is that user's last
+    14 days. In General without an ID it shows everyone being checked. Long periods can take a few minutes,
+    because the bot reads the group's games 25 at a time and stays under the API's rate limit.
+  - `/checks` lists running checks, and `/setcheckgames <n>` (admins) sets the default.
+  - The weekly reports count games across all groups, since the API gives a per-player total. `/lastgames` counts
+    only your group, so the two can differ.
 - `topgifs`: each week's top 3 players may choose a personal GIF.
   - Every week (Monday 00:00 UTC by default; `/settopgifs <day> <hour>`), the bot takes the top 3
     of the group set with `/setgroup` and DMs each one who has started the bot, explaining the
@@ -91,9 +97,21 @@ the small interface in `internal/plugin`.
     confirm, and the bot does the transfer and posts a note in their ticket. Usernames are found among
     people who have messaged the bot and on the group's top list; IDs are checked against the stats API.
     A GIF someone was given can't be passed on.
+  - `/givegif` in anyone's ticket (or `/givegif <user id or @username>`) starts the same GIF steps for them,
+    top player or not (admins only). It doesn't use up a top player's GIF, and a new weekly round doesn't cancel
+    one that's less than a week old.
   - A top player who couldn't be invited gets their invitation as soon as they message the bot.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
+
+**Finding commands**
+- `/find <words>` (or `/help <words>`) searches the staff commands by name, description and related words, so
+  `/find cancel` finds `/stopcheckgames`. Small typos are fine.
+- Inline search: type `@yourbot stop` in the support group and matches appear as you type. Picking one runs it, or,
+  for commands that need more input or shouldn't run by accident (like `/ban`), posts what it does. Those posts are
+  never sent to the ticket's user. Only members of the support group get results.
+  To turn it on, send `/setinline` to [@BotFather](https://t.me/BotFather), then restart the bot.
+- `/help` lists everything.
 
 **Settings** (support-group admins, stored in the database)
 - `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.

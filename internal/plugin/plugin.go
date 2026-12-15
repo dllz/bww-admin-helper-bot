@@ -33,7 +33,9 @@ type Command struct {
 	Name        string // without the slash
 	Description string // shown in Telegram's command menu
 	Help        string // one line for /help, HTML
+	Keywords    string // other words people may search for, e.g. "cancel end"
 	AdminOnly   bool
+	Confirm     bool // picking it in the command search shows its Help instead of running it at once
 	Handle      func(ctx context.Context, c *Call)
 }
 
@@ -56,6 +58,8 @@ type Stats interface {
 	PlayerStats(ctx context.Context, userID int64) (*bww.PlayerStats, error)
 	Player(ctx context.Context, userID int64) (*bww.Player, error)
 	Group(ctx context.Context, chatID int64) (*bww.Group, error)
+	// GamesSince counts a group's games per player. It may take a minute or more for long periods.
+	GamesSince(ctx context.Context, chatID int64, since time.Time) (*bww.GroupGames, error)
 }
 
 // PrivateHandler is implemented by plugins that want to see private messages to the bot

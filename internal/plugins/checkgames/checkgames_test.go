@@ -53,6 +53,8 @@ func (k *memKV) List(_ context.Context, prefix string) (map[string]string, error
 
 type fakeStats struct {
 	total int
+	games *bww.GroupGames
+	since time.Time
 	err   error
 }
 
@@ -65,7 +67,13 @@ func (s *fakeStats) PlayerStats(context.Context, int64) (*bww.PlayerStats, error
 func (s *fakeStats) Player(context.Context, int64) (*bww.Player, error) {
 	return &bww.Player{Name: "Nuel"}, nil
 }
-func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) { return nil, nil }
+func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) {
+	return &bww.Group{Name: "The Origin"}, nil
+}
+func (s *fakeStats) GamesSince(_ context.Context, _ int64, since time.Time) (*bww.GroupGames, error) {
+	s.since = since
+	return s.games, s.err
+}
 
 type post struct {
 	thread int
@@ -79,6 +87,7 @@ type fakeHost struct {
 	replies []string
 	posts   []post
 	tickets map[int64]*plugin.Ticket
+	group   int64
 }
 
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {
@@ -100,7 +109,7 @@ func (h *fakeHost) ReplyPrivate(context.Context, *models.Message, string, ...plu
 }
 func (h *fakeHost) Relay(context.Context, *models.Message) {}
 func (h *fakeHost) IsAdmin(context.Context, int64) bool    { return true }
-func (h *fakeHost) WerewolfGroup() int64                   { return 0 }
+func (h *fakeHost) WerewolfGroup() int64                   { return h.group }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
 	return h.tickets[id], nil
 }
@@ -256,5 +265,65 @@ func TestDefaultListAndCancel(t *testing.T) {
 	cmd(p, "checks")(ctx, &plugin.Call{Msg: msg(0)})
 	if last(h.replies) != "No games checks are running." {
 		t.Fatalf("after cancel: %q", last(h.replies))
+	}
+}
+
+func TestLastGames(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	last7 := cmd(p, "lastgames")
+	ticket := &plugin.Ticket{UserID: 42, ThreadID: 101, Name: "Ann"}
+	last7(ctx, &plugin.Call{Msg: msg(101), Ticket: ticket})
+	if !strings.Contains(last(h.replies), "/setgroup") {
+		t.Fatalf("no group: %q", last(h.replies))
+	}
+	h.group = -1001
+	h.stats.games = &bww.GroupGames{Total: 60, ByPlayer: map[int64]int{42: 37, 555555: 1}}
+
+	last7(ctx, &plugin.Call{Msg: msg(101), Ticket: ticket})
+	if r := last(h.replies); !strings.Contains(r, "Last 7 days</b> in The Origin (60 games") || !strings.Contains(r, "<b>37</b> games") ||
+		strings.Contains(r, "target") || !h.stats.since.Equal(h.now.AddDate(0, 0, -7)) {
+		t.Fatalf("in a ticket: %q since %v", r, h.stats.since)
+	}
+	last7(ctx, &plugin.Call{Msg: msg(101), Args: "14", Ticket: ticket})
+	if !strings.Contains(last(h.replies), "Last 14 days") || !h.stats.since.Equal(h.now.AddDate(0, 0, -14)) {
+		t.Fatalf("14 days: %q", last(h.replies))
+	}
+
+	last7(ctx, &plugin.Call{Msg: msg(0)})
+	if !strings.Contains(last(h.replies), "No games checks are running") {
+		t.Fatalf("General without checks: %q", last(h.replies))
+	}
+	cmd(p, "checkgames")(ctx, &plugin.Call{Msg: msg(0), Args: "555555 40"})
+	cmd(p, "checkgames")(ctx, &plugin.Call{Msg: msg(0), Args: "666666 30"})
+	last7(ctx, &plugin.Call{Msg: msg(0), Args: "1"})
+	if r := last(h.replies); !strings.Contains(r, "Last 1 day<") || !strings.Contains(r, "<b>1</b> game, target 40 a week") ||
+		!strings.Contains(r, "<b>0</b> games, target 30") || strings.Contains(r, "Ann") {
+		t.Fatalf("everyone being checked: %q", r)
+	}
+
+	for _, bad := range []string{"abc", "0", "91", "7 7", "555555 7 7"} {
+		last7(ctx, &plugin.Call{Msg: msg(101), Args: bad, Ticket: ticket})
+		if !strings.Contains(last(h.replies), "Usage") {
+			t.Errorf("%q: %q", bad, last(h.replies))
+		}
+	}
+	h.stats.err = errors.New("down")
+	last7(ctx, &plugin.Call{Msg: msg(101), Ticket: ticket})
+	if !strings.Contains(last(h.replies), "unavailable") {
+		t.Fatalf("API down: %q", last(h.replies))
+	}
+}
+
+func TestStopCheckGamesInTicket(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	ticket := &plugin.Ticket{UserID: 42, ThreadID: 101, Name: "Ann"}
+	cmd(p, "checkgames")(ctx, &plugin.Call{Msg: msg(101), Ticket: ticket})
+	cmd(p, "stopcheckgames")(ctx, &plugin.Call{Msg: msg(101), Ticket: ticket})
+	h.now = h.now.Add(8 * 24 * time.Hour)
+	p.RunDue(ctx)
+	if !strings.Contains(last(h.replies), "stopped") || len(h.posts) != 0 {
+		t.Fatalf("stopped check still reports: %q %+v", last(h.replies), h.posts)
 	}
 }

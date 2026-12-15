@@ -15,32 +15,6 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
-const staffHelp = `<b>Staff commands</b>
-In a ticket topic:
-/close: close the ticket (it reopens when the user writes)
-/ban [reason]: ignore this user from now on
-/unban: accept their messages again
-/refresh: reload the player card
-/info: who this ticket belongs to
-/stats: this user's Black Werewolf stats
-/link [user id]: link this topic to a user (for topics made by Livegram)
-/delete or /d (as a reply): delete that message here and in the user's chat
-/makeprivate (as a reply): remove your message from the user's chat, keep it here as a note
-
-Anywhere in this group:
-/ping: check the bot is running
-/ban &lt;id&gt; [reason], /unban &lt;id&gt;: by Telegram ID, no ticket needed
-/banned: list bans
-/tickets: ticket counts
-
-Settings (admins):
-/settings: show settings
-/setgroup &lt;id&gt;: your Werewolf group (top players, /groupstats here)
-/setgreeting &lt;text&gt;: the /start message
-/setautoreply &lt;text&gt; | off: sent when a new ticket opens
-/scan: look for old (Livegram) ticket topics again
-/cleanupnotes: remove the "now handled by" notes an earlier scan left in old topics`
-
 // onSupport handles everything posted in the support group.
 func (a *App) onSupport(ctx context.Context, m *models.Message) {
 	a.learnTopic(ctx, m)
@@ -75,8 +49,8 @@ func (a *App) onSupport(ctx context.Context, m *models.Message) {
 	if strings.HasPrefix(m.Text, "/") {
 		return // commands for other bots (or typos) are never relayed to the user
 	}
-	if !copyable(m) || a.isNote(m) {
-		return
+	if !copyable(m) || a.isNote(m) || a.fromSearch(m) {
+		return // a command's description picked in the inline search is for staff only
 	}
 	if t == nil && m.IsTopicMessage && m.MessageThreadID != 0 {
 		t = a.unlinkedTopicMessage(ctx, m) // e.g. a topic left over from Livegram
@@ -96,7 +70,13 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 	}
 	switch name {
 	case "help", "start":
-		a.reply(ctx, m, staffHelp+a.pluginHelp(), true)
+		if name == "help" && args != "" {
+			a.findCommand(ctx, m, args)
+			return
+		}
+		a.replyWith(ctx, m, a.helpText(), true, a.searchButton(""))
+	case "find":
+		a.findCommand(ctx, m, args)
 	case "scan":
 		a.rescan(ctx, m)
 	case "cleanupnotes":

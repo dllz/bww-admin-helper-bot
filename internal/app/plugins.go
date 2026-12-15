@@ -15,14 +15,6 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
-// coreCommands can't be taken by plugins.
-var coreCommands = map[string]bool{
-	"start": true, "help": true, "ping": true, "close": true, "ban": true, "unban": true, "banned": true,
-	"tickets": true, "info": true, "refresh": true, "link": true, "delete": true, "del": true, "d": true, "makeprivate": true, "scan": true, "cleanupnotes": true, "settings": true,
-	"setgroup": true, "setgreeting": true, "setautoreply": true,
-	"stats": true, "groupstats": true, "topplayers": true, "live": true,
-}
-
 type pluginCommand struct {
 	plugin string
 	cmd    plugin.Command
@@ -61,32 +53,6 @@ func (a *App) RunPlugins(ctx context.Context) {
 			}
 		}(p)
 	}
-}
-
-// PluginBotCommands lists plugin commands for Telegram's command menu.
-func (a *App) PluginBotCommands() []models.BotCommand {
-	var out []models.BotCommand
-	for _, p := range a.plugins {
-		for _, c := range p.Commands() {
-			out = append(out, models.BotCommand{Command: strings.ToLower(c.Name), Description: c.Description})
-		}
-	}
-	return out
-}
-
-func (a *App) pluginHelp() string {
-	var lines []string
-	for _, p := range a.plugins {
-		for _, c := range p.Commands() {
-			if c.Help != "" {
-				lines = append(lines, c.Help)
-			}
-		}
-	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return "\n\nPlugins:\n" + strings.Join(lines, "\n")
 }
 
 // pluginCommand runs a plugin command; it reports whether name was one.

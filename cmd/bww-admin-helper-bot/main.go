@@ -64,7 +64,7 @@ func run() error {
 	var a *app.App
 	opts := []bot.Option{
 		bot.WithDefaultHandler(func(ctx context.Context, b *bot.Bot, u *models.Update) { a.Handle(ctx, b, u) }),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage, models.AllowedUpdateCallbackQuery}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage, models.AllowedUpdateCallbackQuery, models.AllowedUpdateInlineQuery}),
 		bot.WithErrorsHandler(func(err error) { log.Warn("telegram", "err", err) }),
 	}
 	if cfg.TelegramAPIURL != "" {
@@ -94,12 +94,16 @@ func run() error {
 		return fmt.Errorf("load settings: %w", err)
 	}
 	a.SetLifetime(ctx)
+	a.SetInline(me.SupportsInlineQueries)
+	if !me.SupportsInlineQueries {
+		log.Info("inline command search is off; to turn it on, send /setinline to @BotFather and restart the bot (/find works either way)")
+	}
 	if err := enablePlugins(a, cfg.Plugins); err != nil {
 		return err
 	}
 	a.StartTopicScan(ctx)
 	a.RunPlugins(ctx)
-	setCommands(ctx, b, cfg, a.PluginBotCommands(), log)
+	setCommands(ctx, b, cfg, a.StaffBotCommands(), a.PublicBotCommands(), log)
 
 	headerNames := make([]string, 0, len(cfg.BWWHeaders))
 	for name := range cfg.BWWHeaders {
@@ -166,38 +170,7 @@ func enablePlugins(a *app.App, names []string) error {
 	return a.EnablePlugins(ps...)
 }
 
-func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, pluginCmds []models.BotCommand, log *slog.Logger) {
-	var public []models.BotCommand
-	if cfg.StatsEnabled() {
-		public = []models.BotCommand{
-			{Command: "stats", Description: "Black Werewolf stats (yours, or reply to someone)"},
-			{Command: "groupstats", Description: "Games played and top players in this group"},
-			{Command: "topplayers", Description: "Most active players in the last 7 days"},
-			{Command: "live", Description: "The game running right now"},
-		}
-	}
-	staff := []models.BotCommand{
-		{Command: "close", Description: "Close this ticket"},
-		{Command: "ban", Description: "Ban this user, or /ban <id> [reason]"},
-		{Command: "unban", Description: "Unban this user, or /unban <id>"},
-		{Command: "banned", Description: "List banned users"},
-		{Command: "refresh", Description: "Reload the player card"},
-		{Command: "info", Description: "Who this ticket belongs to"},
-		{Command: "link", Description: "Link this topic to a user: /link [id]"},
-		{Command: "delete", Description: "Reply to a message: delete it here and for the user (/d)"},
-		{Command: "makeprivate", Description: "Reply to a message: remove it for the user, keep it as a note"},
-		{Command: "tickets", Description: "Ticket counts"},
-		{Command: "settings", Description: "Show settings"},
-		{Command: "setgroup", Description: "Set your Werewolf group: /setgroup <id>"},
-		{Command: "setgreeting", Description: "Set the /start message"},
-		{Command: "setautoreply", Description: "Set the new-ticket auto-reply, or off"},
-		{Command: "ping", Description: "Check the bot is running"},
-		{Command: "scan", Description: "Look for old (Livegram) ticket topics again"},
-		{Command: "cleanupnotes", Description: "Remove notes an earlier scan left in old topics"},
-		{Command: "help", Description: "Staff commands"},
-	}
-	staff = append(staff, pluginCmds...)
-	staff = append(staff, public...)
+func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, staff, public []models.BotCommand, log *slog.Logger) {
 	if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: public, Scope: &models.BotCommandScopeDefault{}}); err != nil {
 		log.Warn("set public commands", "err", err)
 	}

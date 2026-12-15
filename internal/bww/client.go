@@ -3,7 +3,7 @@
 // Endpoints (GET):
 //
 //	/group/{chatId}             group info + top 10 players by games in the last 7 days
-//	/game/group/{chatId}?page=0 paged games; totalElements = games played in the group
+//	/game/group/{chatId}?page=0 past games, newest first, 25 a page; totalElements = games played in the group
 //	/game/group/{chatId}/live   the running game (empty object when none)
 //	/player/{userId}            profile
 //	/player/{userId}/stats      global stats + previousActivity (last 7 days)
@@ -41,6 +41,7 @@ type Options struct {
 	Cooldown     time.Duration // how long the breaker stays open; default 60s
 	HTTPClient   *http.Client
 	Now          func() time.Time
+	PagePause    time.Duration // between pages once a long read has used its burst; default 750ms
 }
 
 type cacheEntry struct {
@@ -73,6 +74,9 @@ func New(opt Options) *Client {
 	if opt.Cooldown == 0 {
 		opt.Cooldown = time.Minute
 	}
+	if opt.PagePause == 0 {
+		opt.PagePause = 750 * time.Millisecond
+	}
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
@@ -88,7 +92,7 @@ func (c *Client) get(ctx context.Context, path string, out any) (found bool, err
 	return c.getTTL(ctx, path, c.opt.CacheTTL, out)
 }
 
-// getTTL is get with its own cache lifetime.
+// getTTL is get with its own cache lifetime (0 = don't keep the answer).
 func (c *Client) getTTL(ctx context.Context, path string, ttl time.Duration, out any) (found bool, err error) {
 	now := c.opt.Now()
 	c.mu.Lock()
@@ -130,8 +134,10 @@ func (c *Client) getTTL(ctx context.Context, path string, ttl time.Duration, out
 	if notFound {
 		body = nil
 	}
-	c.cache[path] = cacheEntry{expires: now.Add(ttl), body: body}
-	c.prune(now)
+	if ttl > 0 {
+		c.cache[path] = cacheEntry{expires: now.Add(ttl), body: body}
+		c.prune(now)
+	}
 	return decode(body, out)
 }
 
@@ -323,6 +329,81 @@ func (c *Client) GamesPlayed(ctx context.Context, chatID int64) (n int64, ok boo
 		return 0, false, err
 	}
 	return *page.TotalElements, true, nil
+}
+
+// pageBurst is how many pages of games are read at full speed before PagePause slows the rest
+// down, so a long count stays under the API's 150 requests a minute.
+const pageBurst = 50
+
+// GroupGames is how often each player played in one group since some moment.
+type GroupGames struct {
+	Total    int           // finished games in the group
+	ByPlayer map[int64]int // Telegram ID -> finished games they were in
+}
+
+// GamesSince counts the group's finished games that started at or after since, per player.
+// It reads the group's games page by page, newest first, until it passes since.
+func (c *Client) GamesSince(ctx context.Context, chatID int64, since time.Time) (*GroupGames, error) {
+	type game struct {
+		TimeStarted string `json:"timeStarted"`
+		TimeEnded   string `json:"timeEnded"`
+		GamePlayers []struct {
+			Player PlayerRef `json:"player"`
+		} `json:"gamePlayers"`
+	}
+	out := &GroupGames{ByPlayer: map[int64]int{}}
+	seen := map[string]bool{} // a game finishing while we read shifts the pages, repeating one
+	for page := 0; ; page++ {
+		if page >= pageBurst {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(c.opt.PagePause):
+			}
+		}
+		var res struct {
+			Content    []game `json:"content"`
+			TotalPages int    `json:"totalPages"`
+		}
+		found, err := c.getTTL(ctx, "/game/group/"+id(chatID)+"?page="+strconv.Itoa(page), 0, &res)
+		if err != nil {
+			return nil, err
+		}
+		if !found || len(res.Content) == 0 {
+			return out, nil
+		}
+		recent := false
+		for _, g := range res.Content {
+			started, err := parseTime(g.TimeStarted)
+			if err != nil {
+				return nil, fmt.Errorf("%w: bad game time %q", ErrUnavailable, g.TimeStarted)
+			}
+			if started.Before(since) {
+				continue
+			}
+			recent = true
+			k := g.TimeStarted + " " + g.TimeEnded
+			if g.TimeEnded == "" || seen[k] {
+				continue
+			}
+			seen[k] = true
+			out.Total++
+			for _, p := range g.GamePlayers {
+				out.ByPlayer[p.Player.TelegramID]++
+			}
+		}
+		if !recent || page+1 >= res.TotalPages {
+			return out, nil
+		}
+	}
+}
+
+// parseTime reads the API's times: UTC, normally without a zone.
+func parseTime(s string) (time.Time, error) {
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t, nil
+	}
+	return time.Parse("2006-01-02T15:04:05", s) // also accepts fractions of a second
 }
 
 // PlayerStats returns a player's stats, or nil if they have none.

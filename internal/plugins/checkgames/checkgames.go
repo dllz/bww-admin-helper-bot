@@ -5,7 +5,8 @@
 // records the player's total games now, and every 7 days reports how many games they played
 // that week against the target, for the requested number of weeks.
 //
-// Games are counted from the Black Werewolf API's per-player total, so games in every group count.
+// Those reports use the Black Werewolf API's per-player total, so games in every group count.
+// /lastgames instead counts the last days' games in the group set with /setgroup.
 package checkgames
 
 import (
@@ -28,6 +29,8 @@ const (
 	checkPrefix     = "check:"
 	fallbackGames   = 45
 	week            = 7 * 24 * time.Hour
+	defaultDays     = 7
+	maxDays         = 90
 	minUserID       = 100000 // a smaller first number is a game count, not a user ID
 )
 
@@ -59,13 +62,17 @@ func (p *Plugin) Init(h plugin.Host) { p.h = h }
 
 func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{
-		{Name: "checkgames", Description: "Check weekly games: /checkgames [user id] [games] [weeks]", Handle: p.cmdCheck,
+		{Name: "checkgames", Confirm: true, Keywords: "start watch track monitor condition unban weekly count", Description: "Check weekly games: /checkgames [user id] [games] [weeks]", Handle: p.cmdCheck,
 			Help: "/checkgames [user id] [games] [weeks]: report a player's games every week (in a ticket topic the id is optional)"},
-		{Name: "checks", Description: "List running games checks", Handle: p.cmdList,
+		{Name: "checks", Keywords: "running active watched tracked who", Description: "List running games checks", Handle: p.cmdList,
 			Help: "/checks: list running games checks"},
-		{Name: "cancelcheck", Description: "Stop a games check: /cancelcheck [user id]", Handle: p.cmdCancel,
-			Help: "/cancelcheck [user id]: stop a games check"},
-		{Name: "setcheckgames", Description: "Default weekly games for /checkgames", AdminOnly: true, Handle: p.cmdSetDefault,
+		{Name: "lastgames", Keywords: "count recent week days activity history played player many check", Description: "Games played in our group in the last 7 days, or more: /lastgames [user id] [days]", Handle: p.cmdLast,
+			Help: "/lastgames [user id] [days]: games played in the Werewolf group in the last 7 (or any number of) days; " +
+				"in General without an id, everyone being checked"},
+		{Name: "stopcheckgames", Keywords: "cancel end remove cancelcheck finish", Description: "Stop a games check: /stopcheckgames [user id]", Handle: p.cmdCancel,
+			Help: "/stopcheckgames [user id]: stop a games check (/cancelcheck does the same)"},
+		{Name: "cancelcheck", Description: "Same as /stopcheckgames", Handle: p.cmdCancel},
+		{Name: "setcheckgames", Confirm: true, Keywords: "change target number amount configure", Description: "Default weekly games for /checkgames", AdminOnly: true, Handle: p.cmdSetDefault,
 			Help: "/setcheckgames &lt;games&gt;: default weekly games for /checkgames (admins)"},
 	}
 }
@@ -197,11 +204,7 @@ func (p *Plugin) cmdCheck(ctx context.Context, c *plugin.Call) {
 		total = st.GamesPlayed
 	}
 	if who == "" {
-		if t, _ := p.h.TicketByUser(ctx, userID); t != nil {
-			who = t.Name
-		} else if pl, _ := stats.Player(ctx, userID); pl != nil {
-			who = pl.Name
-		}
+		who = p.playerName(ctx, userID)
 	}
 	_, existed, _ := p.h.Data().Get(ctx, key(userID))
 	now := p.h.Now()
@@ -257,7 +260,7 @@ func (p *Plugin) cmdCancel(ctx context.Context, c *plugin.Call) {
 		userID = c.Ticket.UserID
 	}
 	if userID <= 0 {
-		p.h.Reply(ctx, c.Msg, "Usage: /cancelcheck &lt;user id&gt;, or /cancelcheck in the user's ticket topic.")
+		p.h.Reply(ctx, c.Msg, "Usage: /stopcheckgames &lt;user id&gt;, or /stopcheckgames in the user's ticket topic.")
 		return
 	}
 	if _, ok, _ := p.h.Data().Get(ctx, key(userID)); !ok {
@@ -269,6 +272,116 @@ func (p *Plugin) cmdCancel(ctx context.Context, c *plugin.Call) {
 		return
 	}
 	p.h.Reply(ctx, c.Msg, fmt.Sprintf("🛑 Games check for <code>%d</code> stopped.", userID))
+}
+
+// parseLastArgs reads "[user id] [days]".
+func parseLastArgs(args string) (userID int64, days int, err error) {
+	days = defaultDays
+	f := strings.Fields(args)
+	nums := make([]int64, len(f))
+	for i, s := range f {
+		n, perr := strconv.ParseInt(s, 10, 64)
+		if perr != nil || n <= 0 {
+			return 0, 0, fmt.Errorf("%q is not a positive number", s)
+		}
+		nums[i] = n
+	}
+	if len(nums) > 0 && nums[0] >= minUserID {
+		userID, nums = nums[0], nums[1:]
+	}
+	if len(nums) > 1 {
+		return 0, 0, errors.New("too many numbers")
+	}
+	if len(nums) == 1 {
+		if nums[0] > maxDays {
+			return 0, 0, fmt.Errorf("days must be at most %d", maxDays)
+		}
+		days = int(nums[0])
+	}
+	return userID, days, nil
+}
+
+const lastUsage = "Usage: /lastgames [user id] [days]\n" +
+	"In a ticket topic the user id is optional. In General without one, it shows everyone being checked. Days default to 7.\n" +
+	"Example: /lastgames 14 (the last 14 days)"
+
+// cmdLast shows how many games a player, or everyone being checked, played in the Werewolf group lately.
+func (p *Plugin) cmdLast(ctx context.Context, c *plugin.Call) {
+	userID, days, err := parseLastArgs(c.Args)
+	if err != nil {
+		p.h.Reply(ctx, c.Msg, html.EscapeString(err.Error()+"\n\n"+lastUsage))
+		return
+	}
+	if userID == 0 && c.Ticket != nil {
+		userID = c.Ticket.UserID
+	}
+	stats, gid := p.h.Stats(), p.h.WerewolfGroup()
+	if stats == nil {
+		p.h.Reply(ctx, c.Msg, "Counting games needs the Black Werewolf stats API (BWW_API_URL).")
+		return
+	}
+	if gid == 0 {
+		p.h.Reply(ctx, c.Msg, "Set your Werewolf group first with /setgroup.")
+		return
+	}
+	checks, err := p.all(ctx)
+	if err != nil {
+		p.h.Reply(ctx, c.Msg, "⚠️ Could not read the checks.")
+		return
+	}
+	players := checks
+	if userID != 0 {
+		players = []*Check{p.playerFor(ctx, checks, userID)}
+	}
+	if len(players) == 0 {
+		p.h.Reply(ctx, c.Msg, "No games checks are running.\n\n"+html.EscapeString(lastUsage))
+		return
+	}
+	if days > defaultDays {
+		p.h.Reply(ctx, c.Msg, fmt.Sprintf("⏳ Counting the last %d days, this can take a few minutes…", days))
+	}
+	games, err := stats.GamesSince(ctx, gid, p.h.Now().Add(-time.Duration(days)*24*time.Hour))
+	if err != nil {
+		p.h.Log().Warn("count group games", "group", gid, "days", days, "err", err)
+		p.h.Reply(ctx, c.Msg, "⚠️ The stats API is unavailable right now. Try again in a bit.")
+		return
+	}
+	group := "the group"
+	if g, err := stats.Group(ctx, gid); err == nil && g != nil && g.Name != "" {
+		group = g.Name
+	}
+	lines := []string{fmt.Sprintf("🎮 <b>Last %d %s</b> in %s (%d games in total)", days, plural(days, "day", "days"),
+		html.EscapeString(group), games.Total)}
+	for _, pl := range players {
+		n := games.ByPlayer[pl.UserID]
+		line := fmt.Sprintf("• %s (<code>%d</code>): <b>%d</b> %s", mention(pl.UserID, pl.Name), pl.UserID, n, plural(n, "game", "games"))
+		if pl.Target > 0 {
+			line += fmt.Sprintf(", target %d a week", pl.Target)
+		}
+		lines = append(lines, line)
+	}
+	p.h.Reply(ctx, c.Msg, strings.Join(lines, "\n"))
+}
+
+// playerFor is the player's running check or, without one, just their ID and name.
+func (p *Plugin) playerFor(ctx context.Context, checks []*Check, userID int64) *Check {
+	for _, ch := range checks {
+		if ch.UserID == userID {
+			return ch
+		}
+	}
+	return &Check{UserID: userID, Name: p.playerName(ctx, userID)}
+}
+
+// playerName is the name on the user's ticket or else in the stats API ("" if neither knows them).
+func (p *Plugin) playerName(ctx context.Context, userID int64) string {
+	if t, _ := p.h.TicketByUser(ctx, userID); t != nil {
+		return t.Name
+	}
+	if pl, _ := p.h.Stats().Player(ctx, userID); pl != nil {
+		return pl.Name
+	}
+	return ""
 }
 
 func (p *Plugin) cmdSetDefault(ctx context.Context, c *plugin.Call) {

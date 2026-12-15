@@ -74,7 +74,7 @@ volumes:
 | `DB_PATH` | | `/data/bot.db` | SQLite database file |
 | `TELEGRAM_API_URL` | | | A self-hosted Bot API server, if you run one |
 | `LOG_LEVEL` | | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
-| `PLUGINS` | | | Optional modules, comma-separated. `checkgames` adds weekly games checks (`/checkgames`, `/checks`, `/cancelcheck`, `/setcheckgames`). `topgifs` lets each week's top 3 players choose a personal GIF and gives admins a ready `/addgif` command (`/topgifs`, `/topgifsnow`, `/settopgifs`, `/settopgifhere`, `/transfergif`); top players can give their GIF to someone else |
+| `PLUGINS` | | | Optional modules, comma-separated. `checkgames` adds weekly games checks (`/checkgames`, `/stopcheckgames`, `/lastgames`, `/checks`, `/setcheckgames`). `topgifs` lets each week's top 3 players choose a personal GIF and gives admins a ready `/addgif` command (`/topgifs`, `/topgifsnow`, `/settopgifs`, `/settopgifhere`, `/transfergif`, `/givegif`); top players can give their GIF to someone else |
 
 The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Admins set them in Telegram, and they're stored in the database.
 
@@ -106,7 +106,7 @@ Images are built for **linux/amd64**.
 
 **Ticket topics (staff):** `/close`, `/ban [reason]`, `/unban`, `/refresh` (reload the player card), `/info`, `/stats`, `/link [user id]`
 
-**Anywhere in the support group (staff):** `/ping`, `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`
+**Anywhere in the support group (staff):** `/ping`, `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`, `/find <words>` (or `@yourbot <words>` after turning on `/setinline` in @BotFather) to search the commands
 
 **Settings (support-group admins):** `/scan`, `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
 

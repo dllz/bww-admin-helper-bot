@@ -26,6 +26,7 @@ type Telegram interface {
 	SendChatAction(ctx context.Context, p *bot.SendChatActionParams) (bool, error)
 	DeleteMessage(ctx context.Context, p *bot.DeleteMessageParams) (bool, error)
 	EditMessageReplyMarkup(ctx context.Context, p *bot.EditMessageReplyMarkupParams) (*models.Message, error)
+	AnswerInlineQuery(ctx context.Context, p *bot.AnswerInlineQueryParams) (bool, error)
 	AnswerCallbackQuery(ctx context.Context, p *bot.AnswerCallbackQueryParams) (bool, error)
 }
 

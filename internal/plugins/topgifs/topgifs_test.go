@@ -62,6 +62,10 @@ func (s *fakeStats) Player(_ context.Context, id int64) (*bww.Player, error) {
 }
 func (s *fakeStats) Group(context.Context, int64) (*bww.Group, error) { return s.group, nil }
 
+func (s *fakeStats) GamesSince(context.Context, int64, time.Time) (*bww.GroupGames, error) {
+	return nil, nil
+}
+
 type post struct {
 	thread  int
 	text    string
@@ -606,5 +610,90 @@ func TestGiveCancelAndLateStart(t *testing.T) {
 	h.unreach[4] = false
 	if p.HandlePrivate(ctx, dm(4, "hello")) || len(h.dms[4]) != 1 || !p.invite(ctx, 4).Reachable {
 		t.Fatalf("late start: %v", h.dms[4])
+	}
+}
+
+func TestGiveGifToAnyone(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}})
+	give := func(args string, ticket *plugin.Ticket) string {
+		p.cmdGive(ctx, &plugin.Call{Msg: &models.Message{}, Args: args, Ticket: ticket})
+		return last(h.replies)
+	}
+	for args, want := range map[string]string{"": "Usage", "5 6": "Usage", "!!": "Usage", "8": "isn't a Black Werewolf player", "@nobody": "I don't know @nobody"} {
+		if got := give(args, nil); !strings.Contains(got, want) {
+			t.Fatalf("%q: %q", args, got)
+		}
+	}
+
+	// In a ticket: Newbie isn't a top player, but goes through the same steps.
+	if got := give("", &plugin.Ticket{UserID: 5, ThreadID: 205, Name: "Newbie"}); !strings.Contains(got, "invited ✅") || strings.Contains(got, "#0") {
+		t.Fatalf("give: %q", got)
+	}
+	if d := last(h.dms[5]); !strings.Contains(d, "The admins of The Origin are giving you a personal GIF") || len(h.buttons[5]) != 0 {
+		t.Fatalf("invitation: %q %+v", d, h.buttons[5])
+	}
+	if len(p.givers(ctx)) != 3 {
+		t.Fatal("a given GIF isn't one to give away")
+	}
+	if _, err := p.transfer(ctx, 5, 6, ""); err == nil {
+		t.Fatal("a given GIF can't be transferred")
+	}
+	if !p.HandlePrivate(ctx, gifFrom(5, 800)) || !strings.Contains(last(h.replies2).text, "your personal GIF, since the admins gave you one") {
+		t.Fatalf("GIF reply: %+v", last(h.replies2))
+	}
+
+	// A new round doesn't take it away.
+	h.now = time.Date(2026, 11, 30, 0, 1, 0, 0, time.UTC)
+	if err := p.startRound(ctx, "next"); err != nil || p.invite(ctx, 5) == nil {
+		t.Fatalf("lost in the new round: %v", err)
+	}
+	if !p.HandlePrivate(ctx, dm(5, "WolvesWin CgADBAADXgADUTNMUuHiHcI7QL00Ag")) {
+		t.Fatal("choice")
+	}
+	r := last(h.posts)
+	if r.thread != 205 || !strings.Contains(r.text, "/addgif WolvesWin CgADBAADXgADUTNMUuHiHcI7QL00Ag 5") || strings.Contains(r.text, "Top #") {
+		t.Fatalf("request: %+v", r)
+	}
+	if got := give("@newbie", nil); !strings.Contains(got, "waiting for an admin") {
+		t.Fatalf("pending choice: %q", got)
+	}
+	p.cmdStatus(ctx, &plugin.Call{Msg: &models.Message{}})
+	if s := last(h.replies); !strings.Contains(s, "From the admins:") || strings.Contains(s, "#0") ||
+		strings.Index(s, "From the admins:") < strings.Index(s, "#3") {
+		t.Fatalf("status: %q", s)
+	}
+	press(p, 99, false, "done:5")
+	if got := give("5", nil); !strings.Contains(got, "invited ✅") || !p.invite(ctx, 5).open() {
+		t.Fatalf("another one after the first is done: %q", got)
+	}
+
+	// An unfinished one is dropped by a round more than a week later.
+	h.now = h.now.AddDate(0, 0, 8)
+	if err := p.startRound(ctx, "later"); err != nil || p.invite(ctx, 5) != nil {
+		t.Fatalf("should have expired: %v", err)
+	}
+}
+
+func TestGiveGifEdgeCases(t *testing.T) {
+	p, h := setup()
+	ctx := context.Background()
+	h.unreach[6] = true
+	p.cmdGive(ctx, &plugin.Call{Msg: &models.Message{}, Args: "6"})
+	if !strings.Contains(last(h.replies), "as soon as they do") {
+		t.Fatalf("unreachable: %q", last(h.replies))
+	}
+	h.unreach[6] = false
+	p.HandlePrivate(ctx, dm(6, "/start"))
+	if len(h.dms[6]) != 1 || !p.invite(ctx, 6).Reachable {
+		t.Fatalf("instructions once they start the bot: %+v", h.dms[6])
+	}
+
+	// A top player who still has their own GIF to choose just gets that invitation again.
+	p.cmdNow(ctx, &plugin.Call{Msg: &models.Message{}, Args: "3"})
+	p.cmdGive(ctx, &plugin.Call{Msg: &models.Message{}, Args: "3"})
+	if inv := p.invite(ctx, 3); inv.Gift || inv.Rank != 1 || len(h.dms[3]) != 2 {
+		t.Fatalf("top player: %+v", inv)
 	}
 }

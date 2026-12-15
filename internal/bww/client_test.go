@@ -3,8 +3,11 @@ package bww
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -196,5 +199,42 @@ func TestBadJSON(t *testing.T) {
 	srv := server(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<html>")) })
 	if _, err := New(Options{BaseURL: srv.URL}).PlayerStats(context.Background(), 1); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("bad json: %v", err)
+	}
+}
+
+func TestGamesSince(t *testing.T) {
+	g := func(start, end string, ids ...int) string {
+		ps := make([]string, len(ids))
+		for i, id := range ids {
+			ps[i] = fmt.Sprintf(`{"player":{"telegramId":%d}}`, id)
+		}
+		return fmt.Sprintf(`{"timeStarted":%q,"timeEnded":%s,"gamePlayers":[%s]}`, start, end, strings.Join(ps, ","))
+	}
+	repeated := g("2026-12-14T10:00:00.5", `"2026-12-14T10:10:00"`, 1, 2)
+	pages := []string{
+		g("2026-12-15T09:00:00", "null", 1) + "," + repeated, // the first is still running
+		repeated + "," + g("2026-12-08T12:00:00", `"2026-12-08T12:10:00"`, 1),
+		g("2026-12-08T11:59:59", `"2026-12-08T12:09:00"`, 1),
+		g("2026-12-01T12:00:00", `"2026-12-01T12:10:00"`, 1),
+	}
+	asked := 0
+	srv := server(t, func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		n, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		_, _ = fmt.Fprintf(w, `{"content":[%s],"totalPages":%d}`, pages[n], len(pages))
+	})
+	c := New(Options{BaseURL: srv.URL})
+	got, err := c.GamesSince(context.Background(), -1001, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	if err != nil || got.Total != 2 || got.ByPlayer[1] != 2 || got.ByPlayer[2] != 1 {
+		t.Fatalf("got %+v %v", got, err)
+	}
+	if asked != 3 {
+		t.Fatalf("read %d pages, should stop at the first one without recent games", asked)
+	}
+	if len(c.cache) != 0 {
+		t.Fatal("game pages are large and shouldn't be cached")
+	}
+	if got, err = c.GamesSince(context.Background(), -1001, time.Time{}); err != nil || got.Total != 4 {
+		t.Fatalf("all pages: %+v %v", got, err)
 	}
 }
