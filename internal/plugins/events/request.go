@@ -22,7 +22,8 @@ const (
 	scopeStaff  = "g"      // in the support group
 
 	draftTime = time.Hour
-	maxMisses = 2 // failed tries on a question before the bot offers the team's help
+	maxReads  = 12 // messages the model reads per form, so one person can't use up the day's requests
+	maxMisses = 2  // failed tries on a question before the bot offers the team's help
 	review    = "review"
 )
 
@@ -37,6 +38,7 @@ type draft struct {
 	Asked    string          `json:"asked,omitempty"`   // a field, or review
 	Skipped  map[string]bool `json:"skipped,omitempty"` // optional fields left empty on purpose
 	Misses   int             `json:"misses,omitempty"`
+	Reads    int             `json:"reads,omitempty"` // messages the model read for this form
 	At       time.Time       `json:"at"`
 }
 
@@ -182,9 +184,10 @@ func (p *Plugin) understand(ctx context.Context, d *draft, text string) map[stri
 		asked = ""
 	}
 	r := read(text, asked, p.h.Now())
-	if r.certain || p.reader == nil {
+	if r.certain || p.reader == nil || d.Reads >= maxReads {
 		return r.found
 	}
+	d.Reads++
 	known := map[string]string{fTitle: d.Title, fDate: d.Date, fTime: d.Clock, fZone: d.Zone, fMode: d.Mode, fLanguage: d.Language,
 		fDisabled: d.Disabled, fWhere: d.Where, fNames: d.Names, fNotes: d.Notes}
 	for f, v := range known {
@@ -192,7 +195,8 @@ func (p *Plugin) understand(ctx context.Context, d *draft, text string) map[stri
 			delete(known, f)
 		}
 	}
-	found, err := p.reader.Read(ctx, extract.Request{Form: formAbout, Fields: modelFields(d.staff()), Known: known, Asked: asked,
+	waiting := func() { p.say(ctx, d, "⏳ One moment, I'm still reading that.") }
+	found, err := p.reader.Read(ctx, extract.Request{Waiting: waiting, Form: formAbout, Fields: modelFields(d.staff()), Known: known, Asked: asked,
 		Now: p.h.Now(), Text: text})
 	if err != nil {
 		if !errors.Is(err, extract.ErrPaused) {

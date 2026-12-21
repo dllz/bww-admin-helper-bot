@@ -136,6 +136,20 @@ func TestStuckPlayerCanAskTheTeam(t *testing.T) {
 	}
 }
 
+func TestReadsPerFormAreLimited(t *testing.T) {
+	p, h := invited(t)
+	r := &fakeReader{}
+	p.reader = r
+	p.HandlePrivate(context.Background(), dm(3, "StartMighty"))
+	p.HandlePrivate(context.Background(), dm(3, longHash))
+	for range 20 {
+		p.HandlePrivate(context.Background(), dm(3, "just chatting with the team"))
+	}
+	if len(r.calls) != maxReads {
+		t.Fatalf("%d reads, last answer %q", len(r.calls), last(h.replies2).text)
+	}
+}
+
 func TestFreeText(t *testing.T) {
 	p, h := invited(t)
 	ctx := context.Background()

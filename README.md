@@ -157,7 +157,9 @@ the small interface in `internal/plugin`.
 The forms of `events` and `topgifs` accept messy input: several answers in one message, brackets, labels, typos. With a
 [Groq](https://console.groq.com/keys) API key they also understand plain sentences, like "krissy's 2k special next tuesday noon
 gmt, chaos, no thief". Only text typed into an open form is sent to Groq, without names or IDs, and only when the built-in rules
-can't explain all of it. Every value is checked by the bot and confirmed by the player. If Groq is down or its limit is reached, the
+can't explain all of it. Every value is checked by the bot and confirmed by the player. Messages are read one at a time,
+within Groq's limits (the free plan allows 100 requests a day and 10 a minute; a higher plan's limits are picked up by itself). A message
+waits up to 75 seconds for its turn. If that isn't enough, or Groq is down or the day's requests are used up, the
 bot asks for each field instead. `GROQ_MODEL` changes the model (default `openai/gpt-oss-120b`; it must support strict JSON schemas).
 
 **Finding commands**

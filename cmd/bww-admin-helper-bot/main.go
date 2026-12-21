@@ -157,11 +157,12 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 }
 
 // available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
-var available = map[string]func(config.Config) (plugin.Plugin, error){
-	"checkgames": func(config.Config) (plugin.Plugin, error) { return checkgames.New(), nil },
-	"topgifs":    func(cfg config.Config) (plugin.Plugin, error) { return topgifs.New(newReader(cfg)), nil },
+// reader reads free text in their forms and may be nil.
+var available = map[string]func(cfg config.Config, reader extract.Reader) (plugin.Plugin, error){
+	"checkgames": func(config.Config, extract.Reader) (plugin.Plugin, error) { return checkgames.New(), nil },
+	"topgifs":    func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return topgifs.New(r), nil },
 	"piccontest": newPicContest,
-	"events":     func(cfg config.Config) (plugin.Plugin, error) { return events.New(newReader(cfg)), nil },
+	"events":     func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return events.New(r), nil },
 }
 
 // newReader sets up reading free text with Groq, or returns nil if there's no key.
@@ -173,7 +174,7 @@ func newReader(cfg config.Config) extract.Reader {
 }
 
 // newPicContest sets up the AI checks there are credentials for.
-func newPicContest(cfg config.Config) (plugin.Plugin, error) {
+func newPicContest(cfg config.Config, _ extract.Reader) (plugin.Plugin, error) {
 	var checkers []aicheck.Checker
 	if cfg.OpenAIKey != "" {
 		checkers = append(checkers, aicheck.NewOpenAI(cfg.OpenAIKey))
@@ -194,12 +195,13 @@ func newPicContest(cfg config.Config) (plugin.Plugin, error) {
 
 func enablePlugins(a *app.App, cfg config.Config) error {
 	var ps []plugin.Plugin
+	reader := newReader(cfg) // shared: Groq's limits count for all plugins together
 	for _, n := range cfg.Plugins {
 		newPlugin, ok := available[n]
 		if !ok {
 			return fmt.Errorf("PLUGINS: unknown plugin %q", n)
 		}
-		p, err := newPlugin(cfg)
+		p, err := newPlugin(cfg, reader)
 		if err != nil {
 			return fmt.Errorf("plugin %s: %w", n, err)
 		}

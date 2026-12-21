@@ -23,6 +23,7 @@ import (
 
 const (
 	draftTime = time.Hour // how long the bot expects an answer to its last question
+	maxReads  = 6         // messages the model reads per form
 	maxMisses = 2         // failed tries before the bot offers the team's help
 )
 
@@ -33,6 +34,7 @@ type draft struct {
 	Asked   string    `json:"asked,omitempty"` // "purpose", "hash" or "confirm"
 	At      time.Time `json:"at"`
 	Misses  int       `json:"misses,omitempty"`
+	Reads   int       `json:"reads,omitempty"` // messages the model read for this form
 }
 
 // typed is what a message says about the GIF.
@@ -113,14 +115,16 @@ func readTyped(text, asked string) typed {
 }
 
 // readFree asks the model for what the rules didn't find, and keeps only what is really in the message.
-func (p *Plugin) readFree(ctx context.Context, text string, d *draft, t *typed) {
+func (p *Plugin) readFree(ctx context.Context, userID int64, text string, d *draft, t *typed) {
+	d.Reads++
 	found, err := p.reader.Read(ctx, extract.Request{
 		Form: "A player of the Werewolf game chooses a GIF for one moment of the game. The form needs the moment (purpose) and the GIF's hash.",
 		Fields: []extract.Field{
 			{Name: "purpose", Desc: "the moment's name, one word in CamelCase without spaces, e.g. StartGame, StartMighty, WolvesWin"},
 			{Name: "hash", Desc: "the GIF's file ID, a long code that usually starts with CgA. Not the short code after 'ID:', which starts with AgAD"},
 		},
-		Known: map[string]string{"purpose": d.Purpose, "hash": d.Hash}, Asked: d.Asked, Now: p.h.Now(), Text: text,
+		Waiting: func() { _, _ = p.h.Send(ctx, userID, 0, "⏳ One moment, I'm still reading that.") },
+		Known:   map[string]string{"purpose": d.Purpose, "hash": d.Hash}, Asked: d.Asked, Now: p.h.Now(), Text: text,
 	})
 	if err != nil {
 		if !errors.Is(err, extract.ErrPaused) {
@@ -153,7 +157,7 @@ func (p *Plugin) readChoice(ctx context.Context, inv *Invite, m *models.Message)
 	if strings.HasPrefix(text, "/") && !reCommand.MatchString(text) {
 		return false
 	}
-	t := readTyped(text, d.Asked)
+	t, reads := readTyped(text, d.Asked), d.Reads
 	if t.exact {
 		p.h.Relay(ctx, m) // show their message in the ticket, as with a GIF
 		p.accept(ctx, inv, t.purpose, t.hash)
@@ -161,8 +165,8 @@ func (p *Plugin) readChoice(ctx context.Context, inv *Invite, m *models.Message)
 	}
 	complete := t.hash != "" && t.purpose != ""
 	bare := reCommand.ReplaceAllString(text, "") == ""
-	if p.reader != nil && !complete && !bare && (t.attempt() || d.Asked != "") && strings.ContainsAny(text, " \n") {
-		p.readFree(ctx, text, d, &t)
+	if p.reader != nil && d.Reads < maxReads && !complete && !bare && (t.attempt() || d.Asked != "") && strings.ContainsAny(text, " \n") {
+		p.readFree(ctx, inv.UserID, text, d, &t)
 	}
 	if !t.attempt() {
 		if d.Asked == "confirm" && reYes.MatchString(text) {
@@ -171,6 +175,9 @@ func (p *Plugin) readChoice(ctx context.Context, inv *Invite, m *models.Message)
 			return true
 		}
 		if d.Asked == "" || d.Asked == "confirm" || d.Misses > maxMisses {
+			if inv.Draft != nil && d.Reads != reads {
+				_ = p.save(ctx, inv) // remember how much was read
+			}
 			return false
 		}
 		d.Misses++
@@ -274,7 +281,7 @@ func (p *Plugin) formPressed(ctx context.Context, c *plugin.Callback, action str
 		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, fmt.Sprintf("✅ <b>Purpose:</b> %s\n<b>Hash:</b> <code>%s</code>",
 			html.EscapeString(purpose), html.EscapeString(hash)))
 	case "gifchange":
-		inv.Draft = &draft{Asked: "hash", At: p.h.Now()}
+		inv.Draft = &draft{Asked: "hash", At: p.h.Now(), Reads: d.Reads}
 		if p.save(ctx, inv) != nil {
 			return "⚠️ Could not save, please try again."
 		}

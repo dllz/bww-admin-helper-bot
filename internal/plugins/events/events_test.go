@@ -498,6 +498,19 @@ func TestFreeText(t *testing.T) {
 	x.want(x.last(5).text, "Got the date, time, time zone", "<b>title</b>")
 }
 
+func TestReadsPerFormAreLimited(t *testing.T) {
+	x := setup(t)
+	r := &fakeReader{}
+	x.p.reader = r
+	x.dm(5, "/special")
+	for range 20 {
+		x.dm(5, "what is this about, can you tell me")
+	}
+	if len(r.calls) != maxReads {
+		t.Fatalf("%d reads", len(r.calls))
+	}
+}
+
 func TestStaffFormInGeneral(t *testing.T) {
 	x := setup(t)
 	x.staff("newspecial", template)
