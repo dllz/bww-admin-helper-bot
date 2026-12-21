@@ -1,0 +1,479 @@
+package events
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-telegram/bot/models"
+
+	"github.com/dllz/bww-admin-helper-bot/internal/extract"
+	"github.com/dllz/bww-admin-helper-bot/internal/forms"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
+)
+
+const (
+	awaitPrefix = "await:" // await:<scope>:<user id>
+	offerPrefix = "offer:" // offer:<user id>
+	awaitTime   = 30 * time.Minute
+	offerTime   = 24 * time.Hour
+	listTime    = 10 * time.Minute // a list sent this soon after a template belongs to it
+)
+
+// await is a question outside the form: a player's name for special N, or staff's text for it.
+type await struct {
+	N  int       `json:"n"`
+	At time.Time `json:"at"`
+}
+
+// offer is a message that looked like a request, kept until the player says whether it was one.
+type offer struct {
+	Text string    `json:"text,omitempty"` // "" once answered
+	At   time.Time `json:"at"`
+}
+
+func awaitKey(scope string, user int64) string {
+	return fmt.Sprintf("%s%s:%d", awaitPrefix, scope, user)
+}
+
+func offerKey(user int64) string { return offerPrefix + strconv.FormatInt(user, 10) }
+
+func (p *Plugin) awaiting(ctx context.Context, scope string, user int64) *await {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a := &await{}
+	if !p.load(ctx, awaitKey(scope, user), a) || p.h.Now().Sub(a.At) > awaitTime {
+		return nil
+	}
+	return a
+}
+
+func (p *Plugin) stopWaiting(ctx context.Context, scope string, user int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.drop(ctx, awaitKey(scope, user))
+}
+
+// PublicCommands implements plugin.PublicCommander.
+func (p *Plugin) PublicCommands() []plugin.PublicCommand {
+	return []plugin.PublicCommand{
+		{Name: "specials", Description: "Coming specials", InGroups: p.cmdPublicList},
+		{Name: "special", Description: "Request a special"},
+		{Name: "names", Description: "Book a name for a special"},
+	}
+}
+
+var reCommand = regexp.MustCompile(`(?s)^/([A-Za-z]+)(?:@\w+)?(?:\s+(.*))?$`)
+
+// reAbout spots messages that may be a request for a special.
+var reAbout = regexp.MustCompile(`(?i)\b(events?|specials?)\b`)
+
+// HandlePrivate implements plugin.PrivateHandler.
+func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
+	text := strings.TrimSpace(forms.Text(m))
+	if m.From == nil || text == "" {
+		return false
+	}
+	user := m.From.ID
+	defer p.lock(user)()
+	if strings.HasPrefix(text, "/") {
+		return p.command(ctx, m, text)
+	}
+	if a := p.awaiting(ctx, scopeUser, user); a != nil {
+		p.nameTyped(ctx, m, a.N, text)
+		return true
+	}
+	if d := p.draft(ctx, scopeUser, user); d != nil {
+		p.answer(ctx, d, text)
+		return true
+	}
+	return p.offer(ctx, m, text)
+}
+
+func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bool {
+	c := reCommand.FindStringSubmatch(text)
+	if c == nil {
+		return false
+	}
+	user, args := m.From.ID, strings.TrimSpace(c[2])
+	switch strings.ToLower(c[1]) {
+	case "special", "event":
+		p.stopWaiting(ctx, scopeUser, user)
+		if d := p.draft(ctx, scopeUser, user); d != nil {
+			if args != "" {
+				p.answer(ctx, d, args)
+			} else {
+				p.askFor(ctx, d, d.Asked, "You're still filling in this one.")
+			}
+			return true
+		}
+		p.begin(ctx, newDraft(scopeUser, m), args)
+	case "specials":
+		p.showList(ctx, user)
+	case "names":
+		p.showNames(ctx, user)
+	case "cancel":
+		d := p.draft(ctx, scopeUser, user)
+		if d == nil && p.awaiting(ctx, scopeUser, user) == nil {
+			return false
+		}
+		p.stopWaiting(ctx, scopeUser, user)
+		if d != nil {
+			p.dropDraft(ctx, d)
+		}
+		p.send(ctx, user, "✖️ Cancelled, nothing was sent.")
+	case "start":
+		if args == "specials" {
+			p.showList(ctx, user)
+			return true
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(args, "special-"))
+		if err != nil || !strings.HasPrefix(args, "special-") {
+			return false
+		}
+		p.showSpecial(ctx, user, n)
+	default:
+		return false
+	}
+	return true
+}
+
+// send answers a player without a copy in their ticket.
+func (p *Plugin) send(ctx context.Context, user int64, text string, buttons ...plugin.Button) {
+	if _, err := p.h.Send(ctx, user, 0, text, buttons...); err != nil {
+		p.h.Log().Info("send", "user", user, "err", err)
+	}
+}
+
+// offer asks whether a message is a request for a special. The message goes to the ticket either way.
+func (p *Plugin) offer(ctx context.Context, m *models.Message, text string) bool {
+	now := p.h.Now()
+	r := read(text, "", now)
+	template := r.labels >= 3
+	p.mu.Lock()
+	last := offer{}
+	had := p.load(ctx, offerKey(m.From.ID), &last)
+	list, _ := listItems(text, false)
+	switch {
+	case had && last.Text != "" && list != nil && now.Sub(last.At) < listTime:
+		// the names, sent right after the template
+		last.Text += "\n" + text
+		_ = p.save(ctx, offerKey(m.From.ID), last)
+		p.mu.Unlock()
+		return false
+	case !template && (!reAbout.MatchString(text) || had && now.Sub(last.At) < offerTime):
+		p.mu.Unlock()
+		return false
+	}
+	err := p.save(ctx, offerKey(m.From.ID), offer{Text: text, At: now})
+	p.mu.Unlock()
+	if err != nil {
+		return false
+	}
+	p.h.Relay(ctx, m)
+	p.send(ctx, m.From.ID, "📅 I passed that on to the team. Do you want to request a special? I can fill in the form with what you wrote.",
+		plugin.Button{Text: "📅 Yes, request a special", Data: "begin"}, plugin.Button{Text: "✖️ No", Data: "nooffer"})
+	return true
+}
+
+// HandleCallback implements plugin.CallbackHandler.
+func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string {
+	defer p.lock(c.UserID)()
+	action, arg, _ := strings.Cut(c.Data, ":")
+	switch action {
+	case "send", "change", "field", "stop", "skip", "use", "where", "guess", "help":
+		return p.formPressed(ctx, c, action, arg)
+	}
+	first, second, _ := strings.Cut(arg, ":")
+	n, _ := strconv.Atoi(first)
+	if c.InSupportGroup {
+		return p.staffPressed(ctx, c, action, n)
+	}
+	if !c.Private {
+		return ""
+	}
+	switch action {
+	case "begin", "nooffer":
+		return p.offerPressed(ctx, c, action == "begin")
+	case "show":
+		p.showSpecial(ctx, c.UserID, n)
+	case "taken":
+		p.showTaken(ctx, c.UserID, n)
+	case "book":
+		return p.askName(ctx, c.UserID, n)
+	case "pick":
+		i, err := strconv.Atoi(second)
+		s := p.special(ctx, n)
+		if err != nil || s == nil || i < 0 || i >= len(s.List) {
+			return "That list has changed. Open it again with /names."
+		}
+		return p.bookName(ctx, c.UserID, c.UserName, n, s.List[i])
+	case "unbook":
+		s, err := p.update(ctx, n, func(s *Special) error {
+			if ok, why := s.bookable(p.h.Now()); !ok {
+				return errors.New(why)
+			}
+			if !s.unbook(c.UserID) {
+				return errors.New("You have no name booked.")
+			}
+			return nil
+		})
+		if err != nil {
+			return plain(err.Error())
+		}
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "🎭 Your name for <b>"+esc(s.Title)+"</b> is free again.",
+			plugin.Button{Text: "🎭 Book another name", Data: fmt.Sprintf("book:%d", n)})
+	}
+	return ""
+}
+
+// plain turns HTML into the text for a notice.
+func plain(text string) string { return html.UnescapeString(reTag.ReplaceAllString(text, "")) }
+
+func (p *Plugin) offerPressed(ctx context.Context, c *plugin.Callback, yes bool) string {
+	p.mu.Lock()
+	o := offer{}
+	found := p.load(ctx, offerKey(c.UserID), &o) && o.Text != ""
+	if found {
+		_ = p.save(ctx, offerKey(c.UserID), offer{At: o.At})
+	}
+	p.mu.Unlock()
+	if !yes {
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "👍 OK. You can always request one with /special.")
+		return ""
+	}
+	if p.draft(ctx, scopeUser, c.UserID) != nil {
+		return "You're already filling in a request."
+	}
+	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "📅 Here we go!")
+	d := &draft{Scope: scopeUser, User: c.UserID, UserName: c.UserName, Skipped: map[string]bool{}}
+	p.begin(ctx, d, o.Text)
+	return ""
+}
+
+// --- lists and names -----------------------------------------------------------------
+
+func (p *Plugin) listText(ss []*Special) string {
+	if len(ss) == 0 {
+		return "📭 No specials are planned right now."
+	}
+	lines := []string{"📅 <b>Coming specials</b>"}
+	for _, s := range ss {
+		t, _ := s.start()
+		line := "<b>" + esc(s.Title) + "</b>\n" + readerTime(t, "wDT") + " · " + readerTime(t, "r")
+		if s.Mode != "" {
+			line += "\n🎮 " + esc(s.Mode)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n\n")
+}
+
+func (p *Plugin) showList(ctx context.Context, user int64) {
+	ss := p.upcoming(ctx)
+	ss = ss[:min(len(ss), 20)]
+	var buttons []plugin.Button
+	for _, s := range ss {
+		buttons = append(buttons, plugin.Button{Text: "🔎 " + short(s.Title, 40), Data: fmt.Sprintf("show:%d", s.N), NewRow: true})
+	}
+	text := p.listText(ss)
+	if len(ss) == 0 {
+		text += " Request one with /special."
+	}
+	p.send(ctx, user, text, buttons...)
+}
+
+// cmdPublicList answers /specials in a group.
+func (p *Plugin) cmdPublicList(ctx context.Context, c *plugin.Call) {
+	ss := p.upcoming(ctx)
+	ss = ss[:min(len(ss), 20)]
+	var buttons []plugin.Button
+	if p.h.BotUsername() != "" {
+		buttons = []plugin.Button{{Text: "🎭 Details and names", URL: p.link("specials")}}
+	}
+	if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), p.listText(ss), buttons...); err != nil {
+		p.h.Log().Info("list in group", "err", err)
+	}
+}
+
+// findUpcoming returns an approved special that is still on, or tells the player it isn't.
+func (p *Plugin) findUpcoming(ctx context.Context, user int64, n int) *Special {
+	s := p.special(ctx, n)
+	if s == nil || !s.upcoming(p.h.Now()) {
+		p.send(ctx, user, "That special isn't on any more. /specials shows what's coming.")
+		return nil
+	}
+	return s
+}
+
+func (p *Plugin) showSpecial(ctx context.Context, user int64, n int) {
+	s := p.findUpcoming(ctx, user, n)
+	if s == nil {
+		return
+	}
+	text := s.post("", true)
+	var buttons []plugin.Button
+	if s.hasNames() {
+		id := strconv.Itoa(n)
+		if ok, why := s.bookable(p.h.Now()); !ok {
+			text += "\n\n" + why
+		} else if b := s.booking(user); b != nil {
+			text += "\n\n🎭 Your name: <b>" + esc(b.Name) + "</b>"
+			buttons = []plugin.Button{{Text: "✏️ Change my name", Data: "book:" + id}, {Text: "✖️ Cancel my name", Data: "unbook:" + id}}
+		} else {
+			buttons = []plugin.Button{{Text: "🎭 Book a name", Data: "book:" + id}}
+		}
+		buttons = append(buttons, plugin.Button{Text: "📋 Names taken", Data: "taken:" + id, NewRow: true})
+	}
+	p.send(ctx, user, text, buttons...)
+}
+
+// showNames goes straight to the names: of the only special that has them, or a choice of specials.
+func (p *Plugin) showNames(ctx context.Context, user int64) {
+	var ss []*Special
+	for _, s := range p.upcoming(ctx) {
+		if s.hasNames() {
+			ss = append(ss, s)
+		}
+	}
+	switch len(ss) {
+	case 0:
+		p.send(ctx, user, "🎭 No coming special has names to book. /specials shows what's coming.")
+	case 1:
+		p.showTaken(ctx, user, ss[0].N)
+	default:
+		var buttons []plugin.Button
+		for _, s := range ss[:min(len(ss), 20)] {
+			buttons = append(buttons, plugin.Button{Text: short(s.Title, 40), Data: fmt.Sprintf("taken:%d", s.N), NewRow: true})
+		}
+		p.send(ctx, user, "🎭 For which special?", buttons...)
+	}
+}
+
+// showTaken lists the booked names, without who booked them.
+func (p *Plugin) showTaken(ctx context.Context, user int64, n int) {
+	s := p.findUpcoming(ctx, user, n)
+	if s == nil {
+		return
+	}
+	if !s.hasNames() {
+		p.send(ctx, user, "This special has no names to book.")
+		return
+	}
+	lines := []string{"🎭 <b>" + esc(s.Title) + "</b>"}
+	if s.Names != "" {
+		lines = append(lines, "Names: "+esc(s.Names))
+	}
+	if len(s.Booked) == 0 {
+		lines = append(lines, "", "Nobody has booked a name yet.")
+	} else {
+		lines = append(lines, "", "Taken:")
+	}
+	for i, b := range s.Booked {
+		if i == 100 {
+			lines = append(lines, fmt.Sprintf("and %d more", len(s.Booked)-i))
+			break
+		}
+		line := "• " + esc(b.Name)
+		if b.UserID == user {
+			line += " (you)"
+		}
+		lines = append(lines, line)
+	}
+	var buttons []plugin.Button
+	if ok, why := s.bookable(p.h.Now()); !ok {
+		lines = append(lines, "", why)
+	} else {
+		label := "🎭 Book a name"
+		if s.booking(user) != nil {
+			label = "✏️ Change my name"
+			buttons = append(buttons, plugin.Button{Text: "✖️ Cancel my name", Data: fmt.Sprintf("unbook:%d", n)})
+		}
+		buttons = append(buttons, plugin.Button{Text: label, Data: fmt.Sprintf("book:%d", n)})
+	}
+	p.send(ctx, user, strings.Join(lines, "\n"), buttons...)
+}
+
+// askName asks which name a player wants, with a button for every free name if there's a list.
+func (p *Plugin) askName(ctx context.Context, user int64, n int) string {
+	s := p.special(ctx, n)
+	if s == nil {
+		return "That special is gone."
+	}
+	if ok, why := s.bookable(p.h.Now()); !ok {
+		return plain(why)
+	}
+	var text string
+	var buttons []plugin.Button
+	names, at := s.free()
+	switch {
+	case len(s.List) > 0 && len(names) == 0:
+		return "All names are taken."
+	case len(s.List) > 0:
+		text = "🎭 Which name do you want for <b>" + esc(s.Title) + "</b>? These are free:"
+		for i, name := range names {
+			buttons = append(buttons, plugin.Button{Text: name, Data: fmt.Sprintf("pick:%d:%d", n, at[i]), NewRow: i%3 == 0})
+		}
+	case strings.Contains(s.Names, slot):
+		text = "🎭 Send me your part of <b>" + esc(s.Names) + "</b> for " + esc(s.Title) + "."
+	default:
+		text = "🎭 Send me the name you want for <b>" + esc(s.Title) + "</b>. Theme: " + esc(s.Names)
+	}
+	p.mu.Lock()
+	err := p.save(ctx, awaitKey(scopeUser, user), await{N: n, At: p.h.Now()})
+	p.mu.Unlock()
+	if err != nil {
+		return "Something went wrong, please try again."
+	}
+	p.send(ctx, user, text, append(buttons, plugin.Button{Text: "✖️ Never mind", Data: "stop:0", NewRow: true})...)
+	return ""
+}
+
+// nameTyped books the name a player typed.
+func (p *Plugin) nameTyped(ctx context.Context, m *models.Message, n int, text string) {
+	if p.reader != nil && len(strings.Fields(text)) > 3 { // "can i be krissy's apple please"
+		s := p.special(ctx, n)
+		theme := ""
+		if s != nil {
+			theme = s.Names
+		}
+		found, err := p.reader.Read(ctx, extract.Request{Form: "A player books a name for an event game.", Asked: "name",
+			Fields: []extract.Field{{Name: "name", Desc: "the name they want, exactly as they write it"}},
+			Known:  map[string]string{"theme of the names": theme}, Now: p.h.Now(), Text: text})
+		if err == nil && found["name"] != "" && strings.Contains(key(text), key(found["name"])) {
+			text = found["name"]
+		}
+	}
+	name := strings.TrimSpace(m.From.FirstName + " " + m.From.LastName)
+	if problem := p.bookName(ctx, m.From.ID, name, n, text); problem != "" {
+		p.send(ctx, m.From.ID, "🤔 "+esc(problem), plugin.Button{Text: "📋 Names taken", Data: fmt.Sprintf("taken:%d", n)},
+			plugin.Button{Text: "✖️ Never mind", Data: "stop:0"})
+	}
+}
+
+// bookName books a name and tells the player. It returns why not, as plain text.
+func (p *Plugin) bookName(ctx context.Context, user int64, player string, n int, typed string) string {
+	name := ""
+	s, err := p.update(ctx, n, func(s *Special) error {
+		if ok, why := s.bookable(p.h.Now()); !ok {
+			return errors.New(why)
+		}
+		var err error
+		name, err = s.book(user, player, typed)
+		return err
+	})
+	if err != nil {
+		return plain(err.Error())
+	}
+	p.stopWaiting(ctx, scopeUser, user)
+	id := strconv.Itoa(n)
+	p.send(ctx, user, "✅ <b>"+esc(name)+"</b> is yours for <b>"+esc(s.Title)+"</b>. Change your Telegram name to it before you join.",
+		plugin.Button{Text: "✏️ Change my name", Data: "book:" + id}, plugin.Button{Text: "✖️ Cancel my name", Data: "unbook:" + id},
+		plugin.Button{Text: "📋 Names taken", Data: "taken:" + id, NewRow: true})
+	return ""
+}

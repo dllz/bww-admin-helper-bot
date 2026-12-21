@@ -22,6 +22,8 @@ type Telegram interface {
 	CloseForumTopic(ctx context.Context, p *bot.CloseForumTopicParams) (bool, error)
 	ReopenForumTopic(ctx context.Context, p *bot.ReopenForumTopicParams) (bool, error)
 	PinChatMessage(ctx context.Context, p *bot.PinChatMessageParams) (bool, error)
+	ID() int64
+	GetChat(ctx context.Context, p *bot.GetChatParams) (*models.ChatFullInfo, error)
 	GetChatMember(ctx context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error)
 	SendChatAction(ctx context.Context, p *bot.SendChatActionParams) (bool, error)
 	DeleteMessage(ctx context.Context, p *bot.DeleteMessageParams) (bool, error)
@@ -77,7 +79,7 @@ func notModified(err error) bool {
 func copyable(m *models.Message) bool {
 	return m.Text != "" || len(m.Photo) > 0 || m.Animation != nil || m.Audio != nil || m.Document != nil ||
 		m.Sticker != nil || m.Video != nil || m.VideoNote != nil || m.Voice != nil || m.Contact != nil ||
-		m.Dice != nil || m.Poll != nil || m.Venue != nil || m.Location != nil
+		m.Dice != nil || m.Poll != nil || m.Venue != nil || m.Location != nil || m.RichMessage != nil
 }
 
 // command splits "/cmd@bot args" into ("cmd", "args"). ok=false if the text isn't a

@@ -113,7 +113,7 @@ func (a *App) onMessage(ctx context.Context, m *models.Message) {
 	case m.Chat.ID == a.cfg.SupportChatID:
 		a.onSupport(ctx, m)
 	case m.Chat.Type == models.ChatTypeGroup || m.Chat.Type == models.ChatTypeSupergroup:
-		if name, args, ok := command(m.Text, a.botUsername); ok {
+		if name, args, ok := command(m.Text, a.botUsername); ok && !a.publicCommand(ctx, m, name, args) {
 			a.statsCommand(ctx, m, name, args, m.Chat.ID, 0)
 		}
 	}
@@ -138,7 +138,8 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 	} else if ban != nil {
 		return
 	}
-	if name, _, ok := command(m.Text, a.botUsername); ok && name == "start" {
+	// "/start something" comes from a plugin's link, so it's delivered like any other message.
+	if name, args, ok := command(m.Text, a.botUsername); ok && name == "start" && args == "" {
 		a.answer(ctx, m, a.greeting(), false)
 		return
 	}
@@ -155,6 +156,9 @@ func (a *App) deliverPrivate(ctx context.Context, m *models.Message) {
 	}
 	if isCmd {
 		switch name {
+		case "start":
+			a.answer(ctx, m, a.greeting(), false)
+			return
 		case "stats", "groupstats", "topplayers", "live":
 			a.statsCommand(ctx, m, name, args, a.werewolfGroup(), 0)
 			return

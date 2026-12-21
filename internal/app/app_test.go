@@ -58,6 +58,9 @@ type fakeTG struct {
 	pictureErr error
 	filePath   string // what GetFile answers
 	fileServer string
+	canPost    bool                 // the bot may post in the channel
+	oldServer  bool                 // doesn't know <tg-time>
+	chat       *models.ChatFullInfo // what GetChat answers
 }
 
 func (f *fakeTG) SendPhoto(_ context.Context, p *bot.SendPhotoParams) (*models.Message, error) {
@@ -104,11 +107,23 @@ func (f *fakeTG) EditMessageReplyMarkup(_ context.Context, p *bot.EditMessageRep
 	return &models.Message{ID: p.MessageID, Text: text}, nil
 }
 
+func (f *fakeTG) ID() int64 { return 1 }
+
+func (f *fakeTG) GetChat(_ context.Context, p *bot.GetChatParams) (*models.ChatFullInfo, error) {
+	if f.chat == nil {
+		return nil, fmt.Errorf("%w, Bad Request: chat not found", bot.ErrorBadRequest)
+	}
+	return f.chat, nil
+}
+
 func (f *fakeTG) id() int { f.nextID++; return 1000 + f.nextID }
 
 func (f *fakeTG) SendMessage(_ context.Context, p *bot.SendMessageParams) (*models.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.oldServer && strings.Contains(p.Text, "tg-time") {
+		return nil, fmt.Errorf("%w, Bad Request: can't parse entities: Unsupported start tag \"tg-time\"", bot.ErrorBadRequest)
+	}
 	if f.forum != nil && p.MessageThreadID != 0 {
 		name, ok := f.forum[p.MessageThreadID]
 		if !ok {
@@ -213,7 +228,7 @@ func (f *fakeTG) GetChatMember(_ context.Context, p *bot.GetChatMemberParams) (*
 	if f.nonAdmins[p.UserID] {
 		return &models.ChatMember{Type: models.ChatMemberTypeMember, Member: &models.ChatMemberMember{}}, nil
 	}
-	return &models.ChatMember{Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{}}, nil
+	return &models.ChatMember{Type: models.ChatMemberTypeAdministrator, Administrator: &models.ChatMemberAdministrator{CanPostMessages: f.canPost}}, nil
 }
 
 func (f *fakeTG) lastSend() string {

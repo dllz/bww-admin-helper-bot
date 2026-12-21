@@ -24,6 +24,10 @@ type Config struct {
 	GoogleCredentialsFile string // path of a service account key (JSON)
 	GoogleProject         string // only if it isn't the key's own project
 
+	// Groq reads free text in the forms of topgifs and events. Optional.
+	GroqKey   string
+	GroqModel string // empty for the default
+
 	BWWAPIURL     string            // empty disables stats
 	BWWHeaders    map[string]string // auth headers sent with every API request
 	StatsCacheTTL time.Duration
@@ -52,6 +56,8 @@ func Load(getenv func(string) string) (Config, error) {
 		OpenAIKey:             get("OPENAI_API_KEY", ""),
 		GoogleCredentialsFile: get("GOOGLE_APPLICATION_CREDENTIALS", ""),
 		GoogleProject:         get("GOOGLE_CLOUD_PROJECT", ""),
+		GroqKey:               get("GROQ_API_KEY", ""),
+		GroqModel:             get("GROQ_MODEL", ""),
 	}
 	for _, p := range strings.Split(getenv("PLUGINS"), ",") {
 		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {

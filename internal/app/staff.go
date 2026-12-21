@@ -52,6 +52,9 @@ func (a *App) onSupport(ctx context.Context, m *models.Message) {
 	if !copyable(m) || a.isNote(m) || a.fromSearch(m) {
 		return // a command's description picked in the inline search is for staff only
 	}
+	if t == nil && a.pluginGroup(ctx, m) {
+		return
+	}
 	if t == nil && m.IsTopicMessage && m.MessageThreadID != 0 {
 		t = a.unlinkedTopicMessage(ctx, m) // e.g. a topic left over from Livegram
 	}

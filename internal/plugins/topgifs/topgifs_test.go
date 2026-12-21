@@ -138,7 +138,11 @@ func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, er
 	}
 	return nil, nil
 }
-func (h *fakeHost) CreateTopic(context.Context, string) (int, error) { return 0, nil }
+func (h *fakeHost) Send(context.Context, int64, int, string, ...plugin.Button) (int, error) {
+	return 0, nil
+}
+func (h *fakeHost) Channel(context.Context, string) (int64, string, error) { return 0, "", nil }
+func (h *fakeHost) CreateTopic(context.Context, string) (int, error)       { return 0, nil }
 func (h *fakeHost) PostPicture(context.Context, int, plugin.Picture, string, ...plugin.Button) (int, error) {
 	return 0, nil
 }
@@ -171,7 +175,7 @@ func setup() (*Plugin, *fakeHost) {
 		unreach: map[int64]bool{},
 		admins:  map[int64]bool{99: true},
 	}
-	p := New().(*Plugin)
+	p := New(nil).(*Plugin)
 	p.Init(h)
 	return p, h
 }
@@ -234,11 +238,8 @@ func TestPlayerSubmitsGif(t *testing.T) {
 	if p.HandlePrivate(ctx, dm(3, "I have a question about my ban")) {
 		t.Fatal("ordinary messages must reach the ticket")
 	}
-	if !p.HandlePrivate(ctx, dm(3, hash)) || !strings.Contains(last(h.dms[3]), "purpose in front") {
-		t.Fatalf("hash only: %q", last(h.dms[3]))
-	}
-	if p.HandlePrivate(ctx, dm(3, "WolvesWin")) {
-		t.Fatal("a single word isn't a GIF choice; it should reach the ticket")
+	if !p.HandlePrivate(ctx, dm(3, hash)) || !strings.Contains(last(h.replies2).text, "send me the <b>purpose</b>") {
+		t.Fatalf("hash only: %+v", h.replies2)
 	}
 	if !p.HandlePrivate(ctx, dm(3, "WolvesWin "+hash)) {
 		t.Fatal("valid choice not handled")

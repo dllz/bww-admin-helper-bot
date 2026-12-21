@@ -15,7 +15,7 @@ import (
 func searchEnv(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t, true)
-	if err := e.app.EnablePlugins(checkgames.New(), topgifs.New()); err != nil {
+	if err := e.app.EnablePlugins(checkgames.New(), topgifs.New(nil)); err != nil {
 		t.Fatal(err)
 	}
 	e.app.SetInline(true)

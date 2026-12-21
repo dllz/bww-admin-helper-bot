@@ -86,6 +86,8 @@ the small interface in `internal/plugin`.
     replies to it: it assumes it's for their top-player GIF and explains the format. A
     **🙈 Not for my top-player GIF, ignore** button lets them say otherwise; that lasts until they're
     a top player again.
+  - They can also send the purpose and hash one by one, in any order, or with brackets, an `ID:` line or `/addgif` around them.
+    The bot asks for what's missing and shows what it understood, and after two failed tries offers to ask the team.
   - When they send `<Purpose> <GifHash>`, their ticket gets a ready `/addgif <Purpose> <GifHash> <UserID>`
     with a **✅ Mark done** button. Pressing it shows who did it and tells the player.
     After that their messages are ordinary ones again.
@@ -130,6 +132,33 @@ the small interface in `internal/plugin`.
 
   - A picture with no signs of AI can still be AI-made, and a check can be wrong. The bot only shows what it found; it
     never rejects an entry. Telegram strips labels from pictures sent as a photo, so sending them as a file gives a better check.
+
+- `events`: specials (event games), from request to announcement, with name booking.
+  - Players request one with `/special` (or `/event`). When a message looks like a request, the bot offers the form;
+    the message still goes to their ticket. Staff use `/newspecial` in General. The bot asks for the title, date, time and zone,
+    mode, language, disabled roles, where, side notes and names, and shows a preview before sending.
+  - Every request, also from staff, is posted in the specials topic and needs **✅ Approve** there. **📝 Add text** puts your
+    own text above the channel post. `/editspecial <number> <field> <value>` changes a special, also after it's posted.
+  - An approved special is posted in the channel 7 days before it starts, or straight away if it's sooner. The post shows the time in
+    the reader's own time zone with a countdown, and is updated when the special is changed or cancelled.
+  - Whenever the coming specials change, the bot posts a ready `/extra #special` text with all of them in the specials topic. Copy it to
+    your group: bots can't use each other's commands. `/specialtext` shows it again.
+  - Names: a special can have a pattern (`Krissy's ...`), a theme (`any movie villain`) or a list of names to choose from. From 7 days
+    before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. Names too close to
+    a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
+  - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
+    buttons to cancel a special.
+  - Setup: make the bot an admin of the channel with the right to post and edit messages, then run `/setspecials channel @yourchannel` and
+    `/setspecials group @yourgroup` (suggested for "Where"). `/setspecials here` picks the topic; otherwise the bot makes one.
+  - With a self-hosted Bot API server that is too old for Telegram's date format, posts show the time in UTC instead.
+
+**Free text in forms** (optional, `GROQ_API_KEY`)
+
+The forms of `events` and `topgifs` accept messy input: several answers in one message, brackets, labels, typos. With a
+[Groq](https://console.groq.com/keys) API key they also understand plain sentences, like "krissy's 2k special next tuesday noon
+gmt, chaos, no thief". Only text typed into an open form is sent to Groq, without names or IDs, and only when the built-in rules
+can't explain all of it. Every value is checked by the bot and confirmed by the player. If Groq is down or its limit is reached, the
+bot asks for each field instead. `GROQ_MODEL` changes the model (default `openai/gpt-oss-120b`; it must support strict JSON schemas).
 
 **Finding commands**
 - `/find <words>` (or `/help <words>`) searches the staff commands by name, description and related words, so
@@ -230,6 +259,8 @@ go test -race ./...
 | `internal/app` | update routing, ticket relay, staff commands, stats commands, topic takeover |
 | `internal/store` | SQLite: tickets, bans, message links, migrations |
 | `internal/bww` | Black Werewolf API client (cache, timeouts, circuit breaker) |
+| `internal/extract` | reads form fields from free text (Groq) |
+| `internal/forms` | helpers for reading messy form input |
 | `internal/aicheck` | AI checks for pictures (OpenAI, Google, labels in the file) |
 | `internal/format` | HTML messages |
 | `internal/config` | environment settings |

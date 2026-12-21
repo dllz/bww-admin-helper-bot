@@ -97,7 +97,11 @@ func (h *fakeHost) Post(_ context.Context, thread int, text string, _ ...plugin.
 	h.posts = append(h.posts, post{thread, text})
 	return nil
 }
-func (h *fakeHost) CreateTopic(context.Context, string) (int, error) { return 0, nil }
+func (h *fakeHost) Send(context.Context, int64, int, string, ...plugin.Button) (int, error) {
+	return 0, nil
+}
+func (h *fakeHost) Channel(context.Context, string) (int64, string, error) { return 0, "", nil }
+func (h *fakeHost) CreateTopic(context.Context, string) (int, error)       { return 0, nil }
 func (h *fakeHost) PostPicture(context.Context, int, plugin.Picture, string, ...plugin.Button) (int, error) {
 	return 0, nil
 }

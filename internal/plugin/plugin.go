@@ -74,12 +74,34 @@ type CallbackHandler interface {
 	HandleCallback(ctx context.Context, c *Callback) string
 }
 
+// GroupHandler is implemented by plugins that want to see ordinary messages staff send in the support
+// group outside ticket topics. Return true if the message was for the plugin.
+type GroupHandler interface {
+	HandleGroup(ctx context.Context, m *models.Message) bool
+}
+
+// PublicCommand is a command for players, listed in the "/" menu of their private chat with the bot.
+// The plugin answers it there in HandlePrivate.
+type PublicCommand struct {
+	Name        string // without the slash
+	Description string
+	// InGroups answers the command in other groups the bot is in, and lists it there too.
+	// nil for commands that only work in private.
+	InGroups func(ctx context.Context, c *Call)
+}
+
+// PublicCommander is implemented by plugins that have commands for players.
+type PublicCommander interface {
+	PublicCommands() []PublicCommand
+}
+
 // Button is an inline button. Data comes back in Callback.Data when it is pressed
 // (at most 50 bytes; the host adds the plugin's name in front).
 type Button struct {
 	Text   string
 	Data   string
-	NewRow bool // start a new row of buttons with this one
+	URL    string // opens a link instead; Data is ignored
+	NewRow bool   // start a new row of buttons with this one
 }
 
 // Picture is a picture that is already on Telegram.
@@ -102,7 +124,7 @@ type Callback struct {
 // ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
 var ErrCannotMessage = errors.New("the user hasn't started the bot or has blocked it")
 
-// ErrTopicGone is returned by PostPicture when the topic was deleted.
+// ErrTopicGone is returned by PostPicture and Send when the topic was deleted.
 var ErrTopicGone = errors.New("the topic was deleted")
 
 // KV is a plugin's private key/value store.
@@ -120,6 +142,12 @@ type Host interface {
 	Reply(ctx context.Context, m *models.Message, text string)
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
 	Post(ctx context.Context, threadID int, text string, buttons ...Button) error
+	// Send sends an HTML message to any chat and returns its ID (for Edit). chatID 0 is the support group.
+	// Unlike SendPrivate, nothing is shown in a user's ticket.
+	Send(ctx context.Context, chatID int64, threadID int, text string, buttons ...Button) (int, error)
+	// Channel finds a channel by @username or ID and checks that the bot may post and edit there.
+	// The error is fit to show to staff.
+	Channel(ctx context.Context, ref string) (id int64, title string, err error)
 	// CreateTopic opens a topic in the support group that isn't anyone's ticket and returns its thread ID.
 	// The name can't contain an @username or a user ID, because the bot links such topics to that user.
 	CreateTopic(ctx context.Context, name string) (int, error)
@@ -136,6 +164,7 @@ type Host interface {
 	// ticket, as a reply to the relayed copy of m when there is one.
 	ReplyPrivate(ctx context.Context, m *models.Message, text string, buttons ...Button) (int, error)
 	// Edit replaces the text (HTML) and buttons of a message the bot sent. No buttons removes them.
+	// chatID 0 is the support group.
 	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
 	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
 	Relay(ctx context.Context, m *models.Message)

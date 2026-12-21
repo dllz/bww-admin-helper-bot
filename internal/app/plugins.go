@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -35,6 +36,13 @@ func (a *App) EnablePlugins(plugins ...plugin.Plugin) error {
 				return fmt.Errorf("plugin %s: /%s is already used by plugin %s", p.Name(), name, other.plugin)
 			}
 			a.pluginCmds[name] = pluginCommand{plugin: p.Name(), cmd: c}
+		}
+		if pc, ok := p.(plugin.PublicCommander); ok {
+			for _, c := range pc.PublicCommands() {
+				if coreCommands[strings.ToLower(c.Name)] {
+					return fmt.Errorf("plugin %s: /%s is a core command", p.Name(), c.Name)
+				}
+			}
 		}
 		p.Init(&pluginHost{app: a, name: p.Name()})
 		a.plugins = append(a.plugins, p)
@@ -94,7 +102,11 @@ func (h *pluginHost) markup(buttons []plugin.Button) models.ReplyMarkup {
 			rows = append(rows, nil)
 		}
 		last := len(rows) - 1
-		rows[last] = append(rows[last], models.InlineKeyboardButton{Text: b.Text, CallbackData: h.name + ":" + b.Data})
+		button := models.InlineKeyboardButton{Text: b.Text, URL: b.URL}
+		if b.URL == "" {
+			button.CallbackData = h.name + ":" + b.Data
+		}
+		rows[last] = append(rows[last], button)
 	}
 	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
@@ -112,7 +124,53 @@ func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, repl
 	if replyTo != 0 {
 		p.ReplyParameters = &models.ReplyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 	}
-	return withRetry(ctx, func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) })
+	send := func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) }
+	msg, err := withRetry(ctx, send)
+	if oldServer(err) {
+		p.Text = reTime.ReplaceAllString(text, "")
+		return withRetry(ctx, send)
+	}
+	return msg, err
+}
+
+// reTime matches the tags that show a time in the reader's own time zone.
+var reTime = regexp.MustCompile(`</?tg-time[^>]*>`)
+
+// oldServer reports whether a self-hosted Bot API server is too old to know <tg-time>.
+func oldServer(err error) bool { return errContains(err, "tg-time") }
+
+func (h *pluginHost) Send(ctx context.Context, chatID int64, threadID int, text string, buttons ...plugin.Button) (int, error) {
+	if chatID == 0 {
+		chatID = h.app.cfg.SupportChatID
+	}
+	msg, err := h.sendHTML(ctx, chatID, threadID, text, buttons)
+	if topicGone(err) {
+		return 0, plugin.ErrTopicGone
+	}
+	if err != nil {
+		return 0, err
+	}
+	return msg.ID, nil
+}
+
+func (h *pluginHost) Channel(ctx context.Context, ref string) (int64, string, error) {
+	chat, err := h.app.tg.GetChat(ctx, &bot.GetChatParams{ChatID: ref})
+	if err != nil {
+		h.Log().Info("get channel", "err", err)
+		return 0, "", errors.New("I can't find that channel. Check the name, and that I'm an admin there")
+	}
+	if chat.Type != models.ChatTypeChannel {
+		return 0, "", errors.New("that's not a channel")
+	}
+	m, err := h.app.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: chat.ID, UserID: h.app.tg.ID()})
+	if err != nil {
+		h.Log().Info("channel rights", "err", err)
+		return 0, "", errors.New("I can't read my rights in that channel. Make me an admin there")
+	}
+	if m.Administrator == nil || !m.Administrator.CanPostMessages {
+		return 0, "", errors.New("I need to be an admin of that channel with the right to post messages")
+	}
+	return chat.ID, chat.Title, nil
 }
 
 func (h *pluginHost) Post(ctx context.Context, threadID int, text string, buttons ...plugin.Button) error {
@@ -156,10 +214,18 @@ func buttonNames(buttons []plugin.Button) []string {
 }
 
 func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...plugin.Button) error {
-	_, err := h.app.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
+	if chatID == 0 {
+		chatID = h.app.cfg.SupportChatID
+	}
+	p := &bot.EditMessageTextParams{
 		ChatID: chatID, MessageID: messageID, Text: text, ParseMode: models.ParseModeHTML,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
-	})
+	}
+	_, err := h.app.tg.EditMessageText(ctx, p)
+	if oldServer(err) {
+		p.Text = reTime.ReplaceAllString(text, "")
+		_, err = h.app.tg.EditMessageText(ctx, p)
+	}
 	if notModified(err) {
 		return nil
 	}
@@ -186,6 +252,42 @@ func (h *pluginHost) BotUsername() string  { return h.app.botUsername }
 func (a *App) pluginPrivate(ctx context.Context, m *models.Message) bool {
 	for _, p := range a.plugins {
 		if ph, ok := p.(plugin.PrivateHandler); ok && ph.HandlePrivate(ctx, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// pluginGroup offers a staff message outside ticket topics to plugins; true means one of them handled it.
+func (a *App) pluginGroup(ctx context.Context, m *models.Message) bool {
+	for _, p := range a.plugins {
+		if gh, ok := p.(plugin.GroupHandler); ok && gh.HandleGroup(ctx, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// publicCommands is the plugins' commands for players: all of them, or the ones that work in groups.
+func (a *App) publicCommands(inGroups bool) []plugin.PublicCommand {
+	var out []plugin.PublicCommand
+	for _, p := range a.plugins {
+		if pc, ok := p.(plugin.PublicCommander); ok {
+			for _, c := range pc.PublicCommands() {
+				if !inGroups || c.InGroups != nil {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// publicCommand answers a plugin's player command in a group; it reports whether name was one.
+func (a *App) publicCommand(ctx context.Context, m *models.Message, name, args string) bool {
+	for _, c := range a.publicCommands(true) {
+		if strings.EqualFold(c.Name, name) {
+			c.InGroups(ctx, &plugin.Call{Msg: m, Args: args})
 			return true
 		}
 	}

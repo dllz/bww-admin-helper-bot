@@ -27,11 +27,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-telegram/bot/models"
 
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
+	"github.com/dllz/bww-admin-helper-bot/internal/extract"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 )
 
@@ -89,6 +91,8 @@ type Invite struct {
 	// A GIF from the admins (/givegif): no rank and no giver.
 	Gift    bool      `json:"gift,omitempty"`
 	Started time.Time `json:"started,omitempty"`
+
+	Draft *draft `json:"draft,omitempty"` // what they sent of the purpose and hash so far
 }
 
 // topPlayer reports whether the GIF is the player's own as a top player, so they may give it away.
@@ -107,12 +111,14 @@ func (inv *Invite) open() bool { return inv.Hash == "" && inv.ToID == 0 }
 
 // Plugin implements plugin.Plugin, plugin.PrivateHandler and plugin.CallbackHandler.
 type Plugin struct {
-	h    plugin.Host
-	tick time.Duration
+	h      plugin.Host
+	tick   time.Duration
+	reader extract.Reader // reads free text; nil if it isn't set up
+	users  sync.Map       // user ID -> *sync.Mutex; one message of a player at a time
 }
 
 // New creates the plugin.
-func New() plugin.Plugin { return &Plugin{tick: 5 * time.Minute} }
+func New(reader extract.Reader) plugin.Plugin { return &Plugin{tick: 5 * time.Minute, reader: reader} }
 
 func (p *Plugin) Name() string       { return name }
 func (p *Plugin) Init(h plugin.Host) { p.h = h }
@@ -364,6 +370,7 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 	if m.From == nil {
 		return false
 	}
+	defer p.lock(m.From.ID)()
 	inv := p.invite(ctx, m.From.ID)
 	if inv == nil {
 		return isGIF(m) && p.askTransfer(ctx, m)
@@ -384,48 +391,40 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		p.pickRecipient(ctx, inv, m, fields[0])
 		return true
 	}
-	switch {
-	case isGIF(m) && !inv.Ignore:
-		// Staff see the GIF in the ticket as usual. The Werewolf bot needs the hash, so the bot
-		// answers the GIF with the format, and the player can say it wasn't meant as their pick.
-		p.h.Relay(ctx, m)
-		why := fmt.Sprintf("since you're #%d this week", inv.Rank)
-		if inv.FromID != 0 {
-			why = "since " + html.EscapeString(displayName(inv.FromID, inv.FromName)) + " gave you theirs"
-		} else if inv.Gift {
-			why = "since the admins gave you one"
-		}
-		id, err := p.h.ReplyPrivate(ctx, m, fmt.Sprintf("🏆 I assume this is for your %s, %s! "+
-			"The Werewolf bot needs the GIF's <b>hash</b> rather than the GIF itself.\n\n%s", inv.what(), why, formatHelp),
-			plugin.Button{Text: "🙈 Not for my " + inv.what() + ", ignore", Data: "ignore"})
-		if err == nil {
-			inv.Msgs = append(inv.Msgs, id)
-			_ = p.save(ctx, inv)
-		}
-		return true
-	case len(fields) == 1 && (strings.EqualFold(fields[0], "/gif") || strings.HasPrefix(strings.ToLower(fields[0]), "/gif@")):
-		_, _ = p.h.SendPrivate(ctx, inv.UserID, formatHelp)
-		return true
-	case len(fields) == 2 && rePurpose.MatchString(fields[0]) && reHash.MatchString(fields[1]):
-		return p.accept(ctx, inv, m, fields[0], fields[1])
-	case len(fields) == 1 && reHash.MatchString(fields[0]) && strings.HasPrefix(fields[0], "CgA"):
-		_, _ = p.h.SendPrivate(ctx, inv.UserID, "Got the hash. Now send it again with the purpose in front, like:\n<code>StartGame "+
-			html.EscapeString(fields[0])+"</code>\nThe Werewolf bot lists every purpose in its /addgif help.")
-		return true
+	if !isGIF(m) {
+		return p.readChoice(ctx, inv, m)
 	}
-	return false
+	if inv.Ignore {
+		return false
+	}
+	// Staff see the GIF in the ticket as usual. The Werewolf bot needs the hash, so the bot
+	// answers the GIF with the format, and the player can say it wasn't meant as their pick.
+	p.h.Relay(ctx, m)
+	why := fmt.Sprintf("since you're #%d this week", inv.Rank)
+	if inv.FromID != 0 {
+		why = "since " + html.EscapeString(displayName(inv.FromID, inv.FromName)) + " gave you theirs"
+	} else if inv.Gift {
+		why = "since the admins gave you one"
+	}
+	id, err := p.h.ReplyPrivate(ctx, m, fmt.Sprintf("🏆 I assume this is for your %s, %s! "+
+		"The Werewolf bot needs the GIF's <b>hash</b> rather than the GIF itself.\n\n%s", inv.what(), why, formatHelp),
+		plugin.Button{Text: "🙈 Not for my " + inv.what() + ", ignore", Data: "ignore"})
+	if err == nil {
+		inv.Msgs = append(inv.Msgs, id)
+		_ = p.save(ctx, inv)
+	}
+	return true
 }
 
 func isGIF(m *models.Message) bool {
 	return m.Animation != nil || m.Document != nil && strings.HasPrefix(m.Document.MimeType, "video/")
 }
 
-// accept takes a "<Purpose> <hash>" choice.
-func (p *Plugin) accept(ctx context.Context, inv *Invite, m *models.Message, purpose, hash string) bool {
-	p.h.Relay(ctx, m) // show their message in the ticket, as with a GIF
-	inv.Purpose, inv.Hash = purpose, hash
+// accept takes the player's choice.
+func (p *Plugin) accept(ctx context.Context, inv *Invite, purpose, hash string) bool {
+	inv.Purpose, inv.Hash, inv.Draft = purpose, hash, nil
 	if !p.submit(ctx, inv) {
-		return true
+		return false
 	}
 	_, _ = p.h.SendPrivate(ctx, inv.UserID, fmt.Sprintf("✅ Thanks! Your GIF for <b>%s</b> was sent to the admins. "+
 		"I'll let you know when it's added.", html.EscapeString(purpose)))
@@ -479,7 +478,12 @@ func requestText(inv *Invite) string {
 // HandleCallback handles the player's "ignore" and the admins' "Mark done".
 func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string {
 	action, arg, _ := strings.Cut(c.Data, ":")
+	if c.Private {
+		defer p.lock(c.UserID)()
+	}
 	switch {
+	case (action == "gifok" || action == "gifchange" || action == "gifhelp") && c.Private:
+		return p.formPressed(ctx, c, action)
 	case action == "ignore" && c.Private:
 		return p.ignore(ctx, c)
 	case (action == "give" || action == "givecancel" || action == "giveto") && c.Private:

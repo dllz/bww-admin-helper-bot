@@ -19,8 +19,10 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/app"
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 	"github.com/dllz/bww-admin-helper-bot/internal/config"
+	"github.com/dllz/bww-admin-helper-bot/internal/extract"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/checkgames"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugins/events"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/piccontest"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/topgifs"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
@@ -105,7 +107,7 @@ func run() error {
 	}
 	a.StartTopicScan(ctx)
 	a.RunPlugins(ctx)
-	setCommands(ctx, b, cfg, a.StaffBotCommands(), a.PublicBotCommands(), log)
+	setCommands(ctx, b, cfg, a, log)
 
 	headerNames := make([]string, 0, len(cfg.BWWHeaders))
 	for name := range cfg.BWWHeaders {
@@ -157,8 +159,17 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 // available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
 var available = map[string]func(config.Config) (plugin.Plugin, error){
 	"checkgames": func(config.Config) (plugin.Plugin, error) { return checkgames.New(), nil },
-	"topgifs":    func(config.Config) (plugin.Plugin, error) { return topgifs.New(), nil },
+	"topgifs":    func(cfg config.Config) (plugin.Plugin, error) { return topgifs.New(newReader(cfg)), nil },
 	"piccontest": newPicContest,
+	"events":     func(cfg config.Config) (plugin.Plugin, error) { return events.New(newReader(cfg)), nil },
+}
+
+// newReader sets up reading free text with Groq, or returns nil if there's no key.
+func newReader(cfg config.Config) extract.Reader {
+	if cfg.GroqKey == "" {
+		return nil
+	}
+	return extract.NewGroq(cfg.GroqKey, cfg.GroqModel, slog.Default())
 }
 
 // newPicContest sets up the AI checks there are credentials for.
@@ -197,13 +208,18 @@ func enablePlugins(a *app.App, cfg config.Config) error {
 	return a.EnablePlugins(ps...)
 }
 
-func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, staff, public []models.BotCommand, log *slog.Logger) {
-	if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: public, Scope: &models.BotCommandScopeDefault{}}); err != nil {
-		log.Warn("set public commands", "err", err)
-	}
-	if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{
-		Commands: staff, Scope: &models.BotCommandScopeChat{ChatID: cfg.SupportChatID},
-	}); err != nil {
-		log.Warn("set staff commands", "err", err)
+func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App, log *slog.Logger) {
+	for _, menu := range []struct {
+		who      string
+		commands []models.BotCommand
+		scope    models.BotCommandScope
+	}{
+		{"public", a.PublicBotCommands(false), &models.BotCommandScopeDefault{}},
+		{"private", a.PublicBotCommands(true), &models.BotCommandScopeAllPrivateChats{}},
+		{"staff", a.StaffBotCommands(), &models.BotCommandScopeChat{ChatID: cfg.SupportChatID}},
+	} {
+		if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu.commands, Scope: menu.scope}); err != nil {
+			log.Warn("set commands", "menu", menu.who, "err", err)
+		}
 	}
 }

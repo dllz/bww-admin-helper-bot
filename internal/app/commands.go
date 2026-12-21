@@ -137,12 +137,16 @@ func botCommands(list []commandInfo) []models.BotCommand {
 // StaffBotCommands is the support group's "/" menu.
 func (a *App) StaffBotCommands() []models.BotCommand { return botCommands(a.commandList()) }
 
-// PublicBotCommands is the "/" menu everywhere else.
-func (a *App) PublicBotCommands() []models.BotCommand {
-	if a.stats == nil {
-		return nil
+// PublicBotCommands is the "/" menu in players' groups, or in their private chat with the bot.
+func (a *App) PublicBotCommands(private bool) []models.BotCommand {
+	out := []models.BotCommand{} // not nil: an empty list clears an older menu
+	for _, c := range a.publicCommands(!private) {
+		out = append(out, models.BotCommand{Command: strings.ToLower(c.Name), Description: c.Description})
 	}
-	return botCommands(statsList)
+	if a.stats != nil {
+		out = append(out, botCommands(statsList)...)
+	}
+	return out
 }
 
 // SetInline tells the app whether inline mode is on in @BotFather, which the search button needs.

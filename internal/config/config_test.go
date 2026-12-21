@@ -46,6 +46,13 @@ func TestAICheckCredentials(t *testing.T) {
 	}
 }
 
+func TestGroq(t *testing.T) {
+	c, err := Load(env(map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "-1001", "GROQ_API_KEY": " k "}))
+	if err != nil || c.GroqKey != "k" || c.GroqModel != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
 func TestBadValues(t *testing.T) {
 	_, err := Load(env(map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "abc", "BWW_API_HEADERS": "nope"}))
 	if err == nil {
