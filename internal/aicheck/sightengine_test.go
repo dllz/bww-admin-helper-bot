@@ -58,6 +58,11 @@ func TestSightengineAnswers(t *testing.T) {
 			t.Errorf("%d %s: %+v %v", c.status, c.body, r, err)
 		}
 	}
+	s := NewSightengine("user", "secret")
+	s.url = server(t, answer(400, failure("usage_limit", "30")))
+	if rs := Run(context.Background(), png, []Checker{s}, nil); rs[0].Spent != SpentMonth || rs[0].Err == "" {
+		t.Errorf("%+v", rs)
+	}
 	if _, err := NewSightengine("u", "s").Check(context.Background(), append([]byte(png), make([]byte, sightengineMax)...)); err == nil {
 		t.Error("too large")
 	}

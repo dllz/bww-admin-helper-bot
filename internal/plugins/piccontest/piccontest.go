@@ -136,6 +136,9 @@ func (p *Plugin) Commands() []plugin.Command {
 		{Name: "contestresults", Description: "Ranking of the picture contest",
 			Keywords: "photo image picture competition ratings score winner standings status",
 			Help:     "/contestresults: the picture contest's ranking so far", Handle: p.cmdResults},
+		{Name: "checkalerts", Description: "Get a private message when the free AI checks run out", AdminOnly: true, Confirm: true,
+			Keywords: "photo image picture contest notify alert quota limit sightengine tokens pay",
+			Help:     "/checkalerts: I message you in private when the free AI checks run out. /checkalerts off stops that", Handle: p.cmdAlerts},
 	}
 }
 
@@ -857,6 +860,7 @@ func (p *Plugin) check(ctx context.Context, e *Entry) []aicheck.Result {
 			p.h.Log().Warn("AI check", "entry", e.No, "checker", r.Checker, "err", r.Err)
 		}
 	}
+	p.alertSpent(ctx, checks)
 	return checks
 }
 

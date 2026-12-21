@@ -130,6 +130,8 @@ the small interface in `internal/plugin`.
   - Entered pictures are checked for signs of AI and posted in the contest's topic with the result and buttons from 1 to 5.
     Everyone in the support group can rate each picture once, change it, or take it back by pressing the same number.
     If a check failed, a button repeats it. Sightengine is skipped when another check already says a picture is likely AI.
+  - `/checkalerts` sends you a private message when Sightengine's free checks for the day or month are used up, so you can decide
+    to wait or pay. The contest goes on either way. `/checkalerts off` stops it.
   - `/contestresults` shows the ranking. `/stopcontest` closes the contest and posts the ranking in its topic.
   - The AI checks. Each is optional, and pictures are only sent to the companies you set up (players are told which):
 

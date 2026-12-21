@@ -107,9 +107,9 @@ func (resp sightengineResponse) problem(status int) error {
 	case 1:
 		return apiError("SIGHTENGINE_API_USER or SIGHTENGINE_API_SECRET is wrong")
 	case 30:
-		return apiError("this month's free checks are used up")
+		return spentError{SpentMonth, "this month's free checks are used up"}
 	case 32:
-		return apiError("today's free checks are used up, try again tomorrow")
+		return spentError{SpentDay, "today's free checks are used up, try again tomorrow"}
 	case 14:
 		return apiError("the picture is too large")
 	case 16:

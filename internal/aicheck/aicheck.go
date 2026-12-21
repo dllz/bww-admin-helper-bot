@@ -34,7 +34,19 @@ type Result struct {
 	Level   Level
 	Detail  string // plain text
 	Err     string // why the check couldn't be done, plain text; "" if it was
+	Spent   string `json:",omitempty"` // the free checks are used up for this period: SpentDay or SpentMonth
 }
+
+// The periods free checks can be used up for.
+const (
+	SpentDay   = "day"
+	SpentMonth = "month"
+)
+
+// spentError says that the free checks are used up.
+type spentError struct{ period, text string }
+
+func (e spentError) Error() string { return e.text }
 
 // Checker is one company's detection API.
 type Checker interface {
@@ -70,6 +82,10 @@ func Run(ctx context.Context, img []byte, checkers []Checker, before []Result) [
 				r, err := c.Check(ctx, img)
 				if err != nil {
 					r = Result{Err: shortError(err)}
+					var spent spentError
+					if errors.As(err, &spent) {
+						r.Spent = spent.period
+					}
 				}
 				r.Checker = c.Name()
 				out[i] = r
@@ -110,7 +126,10 @@ func (e apiError) Error() string { return string(e) }
 
 func shortError(err error) string {
 	var api apiError
+	var spent spentError
 	switch {
+	case errors.As(err, &spent):
+		return spent.text
 	case errors.As(err, &api):
 		return string(api)
 	case errors.Is(err, context.DeadlineExceeded):

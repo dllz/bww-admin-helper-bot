@@ -56,6 +56,8 @@ type fakeHost struct {
 	relayed     []*models.Message
 	postErr     []error // for the next PostPicture calls
 	downloadErr error
+	alerts      []sent
+	sendErr     error // from Send
 	onDownload  func()
 }
 
@@ -98,6 +100,13 @@ func (h *fakeHost) ReplyPrivate(_ context.Context, m *models.Message, text strin
 func (h *fakeHost) Edit(_ context.Context, chat int64, id int, text string, b ...plugin.Button) error {
 	h.edits = append(h.edits, sent{to: chat, id: id, text: text, buttons: b})
 	return nil
+}
+func (h *fakeHost) Send(_ context.Context, chat int64, _ int, text string, b ...plugin.Button) (int, error) {
+	if h.sendErr != nil {
+		return 0, h.sendErr
+	}
+	h.alerts = append(h.alerts, sent{to: chat, id: h.id(), text: text, buttons: b})
+	return h.nextID, nil
 }
 func (h *fakeHost) Relay(_ context.Context, m *models.Message) { h.relayed = append(h.relayed, m) }
 func (h *fakeHost) BotUsername() string                        { return "wolfbot" }
