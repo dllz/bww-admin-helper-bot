@@ -411,7 +411,7 @@ func (p *Plugin) cmdPublicList(ctx context.Context, c *plugin.Call) {
 }
 
 // cmdBooked answers /booked, in a group for when the game starts: the booked names of the special that
-// starts now, just started, or comes next. Players are written without a link, so nobody is pinged.
+// starts now, just started, or comes next, and the ones on its list that are still free. Players are written without a link, so nobody is pinged.
 func (p *Plugin) cmdBooked(ctx context.Context, c *plugin.Call) {
 	now := p.h.Now()
 	var s *Special
@@ -433,6 +433,9 @@ func (p *Plugin) cmdBooked(ctx context.Context, c *plugin.Call) {
 		for _, b := range s.Booked {
 			lines = append(lines, "• <b>"+esc(b.Name)+"</b>: "+esc(strings.TrimPrefix(b.Player, "@")))
 		}
+	}
+	if s != nil {
+		lines = append(lines, s.freeLines()...)
 	}
 	for len(lines) > 0 { // a long list takes more than one message
 		k := min(len(lines), 40)

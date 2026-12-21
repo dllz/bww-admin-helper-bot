@@ -167,7 +167,7 @@ the small interface in `internal/plugin`.
     before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. An ordinary message like "I book Robin" works too, if the name is on the list. Names too close to
     a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
   - `/booked` in the game group posts who booked which name, for when the game starts. It takes the special that is starting, or the
-    next one. Anyone in the group can use it, and it doesn't ping the players.
+    next one. If the special has a list of names, it also shows which are still free, and so does `/specialnames`. Anyone in the group can use it, and it doesn't ping the players.
   - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
     buttons to cancel a special.
   - Setup: make the bot an admin of the channel with the right to post and edit messages, then pick it with `/setspecials` and run

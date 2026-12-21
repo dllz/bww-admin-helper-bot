@@ -773,6 +773,34 @@ func TestBookedNamesInGroup(t *testing.T) {
 	x.want(booked(), "no special with names")
 }
 
+func TestFreeNamesAreListed(t *testing.T) {
+	x := setup(t)
+	n := x.approved(5, template, "Frost\nSnow & Ice\nHolly")
+	booked := func() string {
+		m := groupMsg(5, 0, "/booked")
+		m.Chat.ID = -100555
+		x.p.cmdBooked(x.ctx, &plugin.Call{Msg: m})
+		return x.last(-100555).text
+	}
+	x.want(booked(), "Nobody has booked", "Still free:\n• Frost\n• Snow &amp; Ice\n• Holly")
+	for i, name := range []string{"Frost", "Snow & Ice", "Holly"} {
+		if _, err := x.p.update(x.ctx, n, func(s *Special) error {
+			_, err := s.book(int64(20+i), "Bo", name)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			x.want(booked(), "<b>Frost</b>: Bo\n\nStill free:\n• Snow &amp; Ice\n• Holly")
+			x.staff("specialnames", fmt.Sprint(n))
+			x.want(x.h.replies[len(x.h.replies)-1], "<b>Frost</b>", "Still free:\n• Snow &amp; Ice\n• Holly")
+		}
+	}
+	if text := booked(); strings.Contains(text, "Still free") {
+		t.Fatalf("all names are taken: %s", text)
+	}
+}
+
 // A second staff group: forms and buttons stay there, approval stays in the support group.
 func TestOtherStaffGroup(t *testing.T) {
 	x := setup(t)

@@ -23,6 +23,9 @@ var changes = []change{
 		"reply /process to an old message to run it through the bot again",
 		"typo in a command gets you a did you mean",
 	}},
+	{2, []string{
+		"/booked and /specialnames also show the names that are still free, if the special has a list of names",
+	}},
 }
 
 type change struct {

@@ -259,14 +259,14 @@ func (p *Plugin) cmdNames(ctx context.Context, c *plugin.Call) {
 		p.h.Reply(ctx, c.Msg, errNotFound.Error())
 		return
 	}
-	if len(s.Booked) == 0 {
-		p.h.Reply(ctx, c.Msg, "Nobody has booked a name for "+title(s)+" yet.")
-		return
-	}
 	lines := []string{"🎭 Names for " + title(s)}
+	if len(s.Booked) == 0 {
+		lines = []string{"Nobody has booked a name for " + title(s) + " yet."}
+	}
 	for _, b := range s.Booked {
 		lines = append(lines, fmt.Sprintf("• <b>%s</b>: %s (<code>%d</code>)", esc(b.Name), person(b.UserID, b.Player), b.UserID))
 	}
+	lines = append(lines, s.freeLines()...)
 	for len(lines) > 0 { // a long list takes more than one message
 		k := min(len(lines), 40)
 		p.h.Reply(ctx, c.Msg, strings.Join(lines[:k], "\n"))

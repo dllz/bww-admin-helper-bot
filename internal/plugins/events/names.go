@@ -315,6 +315,19 @@ func (s *Special) unbook(userID int64) bool {
 	return false
 }
 
+// freeLines is the part of a message with the names that can still be booked. It's empty without a list.
+func (s *Special) freeLines() []string {
+	names, _ := s.free()
+	if len(names) == 0 {
+		return nil
+	}
+	lines := []string{"", "Still free:"}
+	for _, n := range names {
+		lines = append(lines, "• "+esc(n))
+	}
+	return lines
+}
+
 // free lists the names of a list nobody has booked, with their place in it.
 func (s *Special) free() (names []string, at []int) {
 	taken := map[string]bool{}
