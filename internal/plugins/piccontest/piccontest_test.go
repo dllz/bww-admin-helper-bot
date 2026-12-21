@@ -456,3 +456,75 @@ func TestCaptionFitsTelegramsLimit(t *testing.T) {
 		t.Fatalf("%d characters", n)
 	}
 }
+
+func TestContestEndsWithSpecial(t *testing.T) {
+	p, h, _ := setup(t)
+	run(p, "startcontest", "#3 Holiday Pictures")
+	if !strings.Contains(last(h.replies), "events plugin") {
+		t.Fatal(last(h.replies))
+	}
+	start, on := h.now.Add(74*time.Hour), true
+	p.FollowSpecials(func(_ context.Context, n int) (string, time.Time, bool) { return "Snow <3", start, on && n == 3 })
+	run(p, "startcontest", "#4 Holiday Pictures")
+	if !strings.Contains(last(h.replies), "no special #4") || len(h.topics) != 0 {
+		t.Fatal(last(h.replies))
+	}
+	run(p, "startcontest", "#3 Holiday Pictures")
+	if last(h.topics) != "📸 Holiday Pictures" || !strings.Contains(last(h.replies), "Thursday 24 December 14:00 UTC, when the special <b>Snow &lt;3</b> starts") {
+		t.Fatal(last(h.replies))
+	}
+	p.Process(ctx)
+	posts := len(h.posts)
+
+	start = start.Add(24 * time.Hour)
+	h.now = h.now.Add(75 * time.Hour) // past the old start, before the new one
+	p.Process(ctx)
+	p.Process(ctx)
+	if len(h.posts) != posts+1 || !strings.Contains(last(h.posts).text, "Friday 25 December 14:00") || p.contest(ctx).Closed {
+		t.Fatalf("not moved: %+v", last(h.posts))
+	}
+	h.now = start
+	p.Process(ctx)
+	if !p.contest(ctx).Closed || !strings.Contains(last(h.posts).text, "contest is closed") {
+		t.Fatal("still open when the special started")
+	}
+	run(p, "startcontest", "#3 Late")
+	if !strings.Contains(last(h.replies), "already started") {
+		t.Fatal(last(h.replies))
+	}
+}
+
+func TestChangeTheEnd(t *testing.T) {
+	p, h, _ := setup(t)
+	start, on := h.now.Add(48*time.Hour), true
+	p.FollowSpecials(func(context.Context, int) (string, time.Time, bool) { return "Snow", start, on })
+	run(p, "contestends", "#3")
+	if !strings.Contains(last(h.replies), "No contest") {
+		t.Fatal(last(h.replies))
+	}
+	run(p, "startcontest", "Wolf")
+	for _, bad := range []string{"", "soon", "0d", "4d extra"} {
+		run(p, "contestends", bad)
+		if !strings.Contains(last(h.replies), "Usage") {
+			t.Fatalf("%q: %s", bad, last(h.replies))
+		}
+	}
+	run(p, "contestends", "#3")
+	if !p.contest(ctx).Ends.Equal(start) || !strings.Contains(last(h.replies), "when the special") {
+		t.Fatal(last(h.replies))
+	}
+	on = false // cancelled: the end stays
+	p.Process(ctx)
+	p.Process(ctx)
+	if c := p.contest(ctx); !c.Ends.Equal(start) || c.Special != 0 || !strings.Contains(last(h.posts).text, "isn't on any more") || len(h.posts) != 2 {
+		t.Fatalf("%+v %+v", c, h.posts)
+	}
+	run(p, "contestends", "4d")
+	if !p.contest(ctx).Ends.Equal(h.now.AddDate(0, 0, 4)) {
+		t.Fatal(last(h.replies))
+	}
+	run(p, "contestends", "off")
+	if !p.contest(ctx).Ends.IsZero() {
+		t.Fatal(last(h.replies))
+	}
+}

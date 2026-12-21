@@ -207,6 +207,7 @@ func enablePlugins(a *app.App, cfg config.Config) error {
 		}
 		ps = append(ps, p)
 	}
+	linkPlugins(ps)
 	return a.EnablePlugins(ps...)
 }
 
@@ -223,5 +224,22 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App,
 		if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu.commands, Scope: menu.scope}); err != nil {
 			log.Warn("set commands", "menu", menu.who, "err", err)
 		}
+	}
+}
+
+// linkPlugins lets a picture contest end when a special starts, if both plugins are on.
+func linkPlugins(ps []plugin.Plugin) {
+	var contests *piccontest.Plugin
+	var specials *events.Plugin
+	for _, p := range ps {
+		switch p := p.(type) {
+		case *piccontest.Plugin:
+			contests = p
+		case *events.Plugin:
+			specials = p
+		}
+	}
+	if contests != nil && specials != nil {
+		contests.FollowSpecials(specials.Start)
 	}
 }

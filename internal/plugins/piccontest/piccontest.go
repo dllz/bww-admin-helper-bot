@@ -41,6 +41,8 @@ type Contest struct {
 	ChatID   int64 // the support group, for links
 	ThreadID int
 	Ends     time.Time // zero: until /stopcontest
+	Special  int       `json:",omitempty"` // the number of the special whose start is the end, or 0
+	With     string    `json:",omitempty"` // that special's title
 	Closed   bool
 	Asked    int // pictures players were asked about; numbers the stored entries
 	Entered  int // pictures entered; numbers them for people
@@ -93,6 +95,7 @@ type Plugin struct {
 	checkers []aicheck.Checker
 	mu       sync.Mutex // guards the stored contest and entries; never held during network calls
 	wake     chan struct{}
+	specials SpecialFunc      // nil without the events plugin
 	albums   map[int64]string // player -> last album they were told about; guarded by mu
 }
 
@@ -100,6 +103,15 @@ type Plugin struct {
 func New(checkers ...aicheck.Checker) *Plugin {
 	return &Plugin{checkers: checkers, wake: make(chan struct{}, 1), albums: map[int64]string{}}
 }
+
+// SpecialFunc looks up a special that is planned or waiting for approval.
+type SpecialFunc func(ctx context.Context, n int) (title string, start time.Time, ok bool)
+
+// FollowSpecials lets contests end when a special starts. Call it before Run.
+func (p *Plugin) FollowSpecials(f SpecialFunc) { p.specials = f }
+
+// FollowsSpecials reports whether contests can end with a special.
+func (p *Plugin) FollowsSpecials() bool { return p.specials != nil }
 
 // Name implements plugin.Plugin.
 func (p *Plugin) Name() string { return "piccontest" }
@@ -112,7 +124,11 @@ func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{
 		{Name: "startcontest", Description: "Start a picture contest", AdminOnly: true, Confirm: true,
 			Keywords: "photo image picture competition submissions new open",
-			Help:     "/startcontest [days]d &lt;title&gt;: start a picture contest, e.g. /startcontest 7d Best wolf", Handle: p.cmdStart},
+			Help: "/startcontest [end] &lt;title&gt;: start a picture contest. The end is a number of days, or a special: " +
+				"/startcontest 7d Best wolf, /startcontest #3 Best wolf", Handle: p.cmdStart},
+		{Name: "contestends", Description: "Change when the picture contest ends", AdminOnly: true, Confirm: true,
+			Keywords: "photo image picture competition end special until extend deadline",
+			Help:     "/contestends &lt;end&gt;: change when the contest ends: 4d from now, #3 when special 3 starts, or off", Handle: p.cmdEnds},
 		{Name: "stopcontest", Description: "Close the picture contest and post the results", AdminOnly: true, Confirm: true,
 			Keywords: "photo image picture competition end finish close cancel",
 			Help:     "/stopcontest: close the picture contest and post the results", Handle: p.cmdStop},
@@ -217,24 +233,135 @@ func (p *Plugin) update(ctx context.Context, key string, change func(e *Entry) b
 
 // --- staff commands ------------------------------------------------------------------
 
-var reDays = regexp.MustCompile(`^(\d{1,3})d(?:\s+|$)`)
+var (
+	reDays    = regexp.MustCompile(`^(\d{1,3})d(?:\s+|$)`)
+	reSpecial = regexp.MustCompile(`^#(\d{1,6})(?:\s+|$)`)
+)
+
+// readEnd takes the end off the start of a command's text: "7d" or "#3". The error is for staff.
+func (p *Plugin) readEnd(ctx context.Context, c *Contest, text string) (rest string, err error) {
+	if m := reDays.FindStringSubmatch(text); m != nil {
+		days, _ := strconv.Atoi(m[1])
+		if days == 0 {
+			return "", nil
+		}
+		c.Ends, c.Special, c.With = p.h.Now().AddDate(0, 0, days), 0, ""
+		return text[len(m[0]):], nil
+	}
+	m := reSpecial.FindStringSubmatch(text)
+	if m == nil {
+		return text, nil
+	}
+	if p.specials == nil {
+		return "", errors.New("Contests can only end with a special if the events plugin is on.")
+	}
+	n, _ := strconv.Atoi(m[1])
+	title, start, ok := p.specials(ctx, n)
+	if !ok {
+		return "", fmt.Errorf("There's no special #%d coming up. /specials shows the numbers.", n)
+	}
+	if !p.h.Now().Before(start) {
+		return "", fmt.Errorf("Special #%d has already started.", n)
+	}
+	c.Ends, c.Special, c.With = start, n, title
+	return text[len(m[0]):], nil
+}
+
+// endText says when the contest ends (HTML), or "" if that's up to staff.
+func (c *Contest) endText() string {
+	if c.Ends.IsZero() {
+		return ""
+	}
+	s := c.Ends.UTC().Format("Monday 2 January 15:04") + " UTC"
+	if c.Special != 0 {
+		s += ", when the special <b>" + html.EscapeString(c.With) + "</b> starts"
+	}
+	return s
+}
+
+func (p *Plugin) cmdEnds(ctx context.Context, c *plugin.Call) {
+	args, next := strings.TrimSpace(c.Args), &Contest{}
+	off := strings.EqualFold(args, "off")
+	if !off {
+		rest, err := p.readEnd(ctx, next, args)
+		if err != nil {
+			p.h.Reply(ctx, c.Msg, err.Error())
+			return
+		}
+		if rest != "" || next.Ends.IsZero() {
+			p.h.Reply(ctx, c.Msg, "Usage: /contestends 4d (from now), /contestends #3 (when special 3 starts), or /contestends off (until /stopcontest).")
+			return
+		}
+	}
+	p.mu.Lock()
+	contest := p.loadContest(ctx)
+	if !contest.open(p.h.Now()) {
+		p.mu.Unlock()
+		p.h.Reply(ctx, c.Msg, "No contest is running.")
+		return
+	}
+	contest.Ends, contest.Special, contest.With = next.Ends, next.Special, next.With
+	err := p.save(ctx, keyContest, contest)
+	p.mu.Unlock()
+	switch {
+	case err != nil:
+		p.h.Reply(ctx, c.Msg, "⚠️ Could not save the contest.")
+	case off:
+		p.h.Reply(ctx, c.Msg, "✅ The contest is open until you use /stopcontest.")
+	default:
+		p.h.Reply(ctx, c.Msg, "✅ The contest is open until "+contest.endText()+".")
+	}
+}
+
+// followSpecial moves the contest's end along when its special is moved.
+func (p *Plugin) followSpecial(ctx context.Context) {
+	c := p.contest(ctx)
+	if c == nil || c.Closed || c.Special == 0 || p.specials == nil {
+		return
+	}
+	n := c.Special
+	title, start, ok := p.specials(ctx, n)
+	if ok && start.Equal(c.Ends) && title == c.With {
+		return
+	}
+	p.mu.Lock()
+	c = p.loadContest(ctx)
+	if c == nil || c.Closed || c.Special != n {
+		p.mu.Unlock()
+		return
+	}
+	moved := ok && !start.Equal(c.Ends)
+	if ok {
+		c.Ends, c.With = start, title
+	} else {
+		c.Special, c.With = 0, ""
+	}
+	err := p.save(ctx, keyContest, c)
+	p.mu.Unlock()
+	switch {
+	case err != nil:
+	case !ok:
+		_ = p.h.Post(ctx, c.ThreadID, fmt.Sprintf("⚠️ Special #%d isn't on any more. The contest still ends %s; change that with /contestends.", n, c.endText()))
+	case moved:
+		_ = p.h.Post(ctx, c.ThreadID, "🕙 The special was moved, so the contest is now open until "+c.endText()+".")
+	}
+}
 
 func (p *Plugin) cmdStart(ctx context.Context, c *plugin.Call) {
-	const usage = "Usage: /startcontest &lt;title&gt;, or with an end: /startcontest 7d &lt;title&gt;. The title can be up to 60 characters."
-	title, days := strings.Join(strings.Fields(c.Args), " "), 0
-	if m := reDays.FindStringSubmatch(title); m != nil {
-		days, _ = strconv.Atoi(m[1])
-		title = title[len(m[0]):]
-		if days == 0 {
-			title = ""
-		}
+	const usage = "Usage: /startcontest &lt;title&gt;, or with an end: /startcontest 7d &lt;title&gt; for 7 days, " +
+		"/startcontest #3 &lt;title&gt; until special 3 starts. The title can be up to 60 characters."
+	next := &Contest{ID: 1, ChatID: c.Msg.Chat.ID}
+	title, err := p.readEnd(ctx, next, strings.Join(strings.Fields(c.Args), " "))
+	if err != nil {
+		p.h.Reply(ctx, c.Msg, err.Error())
+		return
 	}
 	if title == "" || len([]rune(title)) > maxTitle {
 		p.h.Reply(ctx, c.Msg, usage)
 		return
 	}
 	old := p.contest(ctx)
-	next := &Contest{ID: 1, Title: title, ChatID: c.Msg.Chat.ID}
+	next.Title = title
 	if old != nil {
 		if !old.Closed {
 			p.h.Reply(ctx, c.Msg, "The contest <b>"+html.EscapeString(old.Title)+"</b> is still running. Close it with /stopcontest first.")
@@ -249,10 +376,6 @@ func (p *Plugin) cmdStart(ctx context.Context, c *plugin.Call) {
 		}
 		next.ID = old.ID + 1
 	}
-	if days > 0 {
-		next.Ends = p.h.Now().AddDate(0, 0, days)
-	}
-	var err error
 	if next.ThreadID, err = p.h.CreateTopic(ctx, "📸 "+title); err != nil {
 		p.h.Reply(ctx, c.Msg, "⚠️ Could not create the topic: "+html.EscapeString(err.Error()))
 		return
@@ -296,7 +419,7 @@ func (p *Plugin) invitation(c *Contest) string {
 	}
 	s += " in a private chat and press <b>Enter it</b>. One picture per player, made by you, no AI."
 	if !c.Ends.IsZero() {
-		s += "\nOpen until " + c.Ends.UTC().Format("Monday 2 January 15:04") + " UTC."
+		s += "\nOpen until " + c.endText() + "."
 	}
 	return s + "\n" + p.privacyNote()
 }
@@ -641,6 +764,7 @@ func (p *Plugin) recheck(ctx context.Context, contest int, key string) string {
 // Process does everything that is due: end the contest, send unanswered pictures to the tickets,
 // check and post new entries, and bring captions up to date.
 func (p *Plugin) Process(ctx context.Context) {
+	p.followSpecial(ctx)
 	p.closeContest(ctx, func(c *Contest) bool { return !c.open(p.h.Now()) })
 	c := p.contest(ctx)
 	if c == nil {

@@ -61,6 +61,16 @@ type Special struct {
 	WarnedStaff  bool  `json:"warned,omitempty"`
 }
 
+// Start returns the title and start of a special that is approved or waiting for approval.
+func (p *Plugin) Start(ctx context.Context, n int) (title string, start time.Time, ok bool) {
+	s := p.special(ctx, n)
+	if s == nil || s.State != stateApproved && s.State != statePending {
+		return "", start, false
+	}
+	start, ok = s.start()
+	return s.Title, start, ok
+}
+
 // upcoming reports whether an approved special still belongs on the lists.
 func (s *Special) upcoming(now time.Time) bool {
 	t, ok := s.start()

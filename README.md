@@ -114,7 +114,9 @@ the small interface in `internal/plugin`.
 
 - `piccontest`: a picture contest with an AI check and ratings.
   - `/startcontest <title>` opens a contest and a new topic for it. `/startcontest 7d <title>` also closes it
-    after 7 days. The bot answers with a text you can post for the players.
+    after 7 days, and `/startcontest #3 <title>` when special 3 starts (with the `events` plugin; `/specials` shows the
+    numbers). If that special is moved, the contest's end moves too. The bot answers with a text you can post for the players.
+  - `/contestends 4d`, `/contestends #3` or `/contestends off` changes the end of the running contest.
   - While a contest is open and a player sends the bot a picture, it asks whether to enter it. **✅ Enter it** puts it in the
     contest. **✖️ No, it's for the team** sends it to their ticket as usual, and so does not answering for 10 minutes.
     Each player can have one picture in; they can withdraw it and enter another. `/contest` tells them about the contest.

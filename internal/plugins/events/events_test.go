@@ -718,3 +718,20 @@ func TestPublicList(t *testing.T) {
 	x.press(5, true, x.button(5, "Krissy"))
 	x.want(x.last(5).text, "Side notes")
 }
+
+func TestStart(t *testing.T) {
+	x := setup(t)
+	n := x.approved(5, template, "skip")
+	s := x.p.special(x.ctx, n)
+	want, _ := s.start()
+	if title, start, ok := x.p.Start(x.ctx, n); !ok || title != s.Title || !start.Equal(want) {
+		t.Fatal(title, start, ok)
+	}
+	x.press(99, false, fmt.Sprintf("cancelok:%d", n))
+	if _, _, ok := x.p.Start(x.ctx, n); ok {
+		t.Fatal("cancelled")
+	}
+	if _, _, ok := x.p.Start(x.ctx, 77); ok {
+		t.Fatal("doesn't exist")
+	}
+}
