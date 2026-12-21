@@ -1,6 +1,6 @@
 // Package aicheck looks for signs that a picture was made with AI.
 //
-// It asks the AI companies that offer an API for this (OpenAI and Google) and reads the labels
+// It asks services that offer an API for this (OpenAI, Google and Sightengine) and reads the labels
 // in the file itself. None of these can prove a picture is not AI-made: they only find what a
 // company's own tools left behind, or how likely it looks.
 package aicheck
@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -40,27 +42,46 @@ type Checker interface {
 	Check(ctx context.Context, img []byte) (Result, error)
 }
 
-// Run asks every checker at the same time and reads the file's own labels.
-// A failed check becomes a Result with Err set.
-func Run(ctx context.Context, img []byte, checkers []Checker) []Result {
+// limited is implemented by checkers with few checks to spend. They are only asked when the others
+// don't already say that a picture is likely AI.
+type limited interface{ Limited() bool }
+
+func isLimited(c Checker) bool {
+	l, ok := c.(limited)
+	return ok && l.Limited()
+}
+
+// Run asks every checker and reads the file's own labels. before has the results of an earlier run, or
+// nil: checks that worked then aren't done again. A failed check becomes a Result with Err set.
+func Run(ctx context.Context, img []byte, checkers []Checker, before []Result) []Result {
 	out := make([]Result, len(checkers)+1)
-	done := make(chan struct{})
-	for i, c := range checkers {
-		go func() {
-			defer func() { done <- struct{}{} }()
-			r, err := c.Check(ctx, img)
-			if err != nil {
-				r = Result{Err: shortError(err)}
-			}
-			r.Checker = c.Name()
-			out[i] = r
-		}()
-	}
-	for range checkers {
-		<-done
-	}
 	out[len(checkers)] = FileLabels(img)
-	return out
+	ask := func(which func(Checker) bool) {
+		var wg sync.WaitGroup
+		for i, c := range checkers {
+			if !which(c) {
+				continue
+			}
+			if j := slices.IndexFunc(before, func(r Result) bool { return r.Checker == c.Name() && r.Err == "" }); j >= 0 {
+				out[i] = before[j]
+				continue
+			}
+			wg.Go(func() {
+				r, err := c.Check(ctx, img)
+				if err != nil {
+					r = Result{Err: shortError(err)}
+				}
+				r.Checker = c.Name()
+				out[i] = r
+			})
+		}
+		wg.Wait()
+	}
+	ask(func(c Checker) bool { return !isLimited(c) })
+	if Highest(out) < Likely {
+		ask(isLimited)
+	}
+	return slices.DeleteFunc(out, func(r Result) bool { return r.Checker == "" }) // those not asked
 }
 
 // Highest is the strongest level any check found.

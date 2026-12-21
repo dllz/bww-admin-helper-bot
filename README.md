@@ -126,10 +126,10 @@ the small interface in `internal/plugin`.
   - `/contestends 4d`, `/contestends #3` or `/contestends off` changes the end of the running contest.
   - While a contest is open and a player sends the bot a picture, it asks whether to enter it. **✅ Enter it** puts it in the
     contest. **✖️ No, it's for the team** sends it to their ticket as usual, and so does not answering for 10 minutes.
-    Each player can have one picture in; they can withdraw it and enter another. `/contest` tells them about the contest.
+    Each player can have one picture in; they can withdraw it and enter another, up to 3 per contest. `/contest` tells them about the contest.
   - Entered pictures are checked for signs of AI and posted in the contest's topic with the result and buttons from 1 to 5.
     Everyone in the support group can rate each picture once, change it, or take it back by pressing the same number.
-    If a check failed, a button repeats it.
+    If a check failed, a button repeats it. Sightengine is skipped when another check already says a picture is likely AI.
   - `/contestresults` shows the ranking. `/stopcontest` closes the contest and posts the ranking in its topic.
   - The AI checks. Each is optional, and pictures are only sent to the companies you set up (players are told which):
 
@@ -137,6 +137,7 @@ the small interface in `internal/plugin`.
     | --- | --- | --- |
     | OpenAI | Pictures made with OpenAI's own tools (Content Credentials, SynthID watermark) | `OPENAI_API_KEY` |
     | Google Verify AI | How likely it is AI-made by any model, and Content Credentials | `GOOGLE_APPLICATION_CREDENTIALS`, and [access from Google](https://docs.cloud.google.com/gemini/platform/models/safety/verify-ai) |
+    | [Sightengine](https://sightengine.com) | How likely it is AI-made by any model, from the pixels, so also for photos | `SIGHTENGINE_API_USER` and `SIGHTENGINE_API_SECRET`. The free plan has 2,000 operations a month, at most 500 a day, and a picture takes 5 |
     | File | AI labels in the file, from Adobe, Midjourney, Stable Diffusion and others; not verified | nothing |
 
   - A picture with no signs of AI can still be AI-made, and a check can be wrong. The bot only shows what it found; it

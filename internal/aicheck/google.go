@@ -103,11 +103,10 @@ func (g *Google) Check(ctx context.Context, img []byte) (Result, error) {
 		return Result{}, err
 	}
 	if status != http.StatusOK {
-		noAccess := "no access to Google's Verify AI (it has to be requested, and enabled for the project)"
 		return Result{}, statusError(status, map[int]string{
 			http.StatusBadRequest: "Google refused the file",
-			http.StatusForbidden:  noAccess,
-			http.StatusNotFound:   noAccess,
+			http.StatusForbidden:  googleRefusal(data),
+			http.StatusNotFound:   googleRefusal(nil),
 		})
 	}
 	var resp googleResponse
@@ -115,6 +114,29 @@ func (g *Google) Check(ctx context.Context, img []byte) (Result, error) {
 		return Result{}, apiError("unexpected answer from Google")
 	}
 	return resp.result()
+}
+
+// googleRefusal says why Google doesn't let this project use the check.
+func googleRefusal(data []byte) string {
+	var resp struct {
+		Error struct {
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(data, &resp)
+	for _, d := range resp.Error.Details {
+		switch d.Reason {
+		case "BILLING_DISABLED":
+			return "billing is off for the Google Cloud project, and Google requires it for this check"
+		case "SERVICE_DISABLED":
+			return "the Vertex AI API (aiplatform.googleapis.com) isn't enabled for the Google Cloud project"
+		case "IAM_PERMISSION_DENIED":
+			return "the Google service account is missing a role (Agent Platform User and Service Usage Consumer)"
+		}
+	}
+	return "no access to Google's Verify AI (it has to be requested for the project)"
 }
 
 var googleLevels = map[string]struct {

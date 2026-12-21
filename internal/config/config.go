@@ -23,6 +23,8 @@ type Config struct {
 	OpenAIKey             string
 	GoogleCredentialsFile string // path of a service account key (JSON)
 	GoogleProject         string // only if it isn't the key's own project
+	SightengineUser       string
+	SightengineSecret     string
 
 	// Groq reads free text in the forms of topgifs and events. Optional.
 	GroqKey   string
@@ -56,6 +58,8 @@ func Load(getenv func(string) string) (Config, error) {
 		OpenAIKey:             get("OPENAI_API_KEY", ""),
 		GoogleCredentialsFile: get("GOOGLE_APPLICATION_CREDENTIALS", ""),
 		GoogleProject:         get("GOOGLE_CLOUD_PROJECT", ""),
+		SightengineUser:       get("SIGHTENGINE_API_USER", ""),
+		SightengineSecret:     get("SIGHTENGINE_API_SECRET", ""),
 		GroqKey:               get("GROQ_API_KEY", ""),
 		GroqModel:             get("GROQ_MODEL", ""),
 	}
@@ -67,6 +71,9 @@ func Load(getenv func(string) string) (Config, error) {
 	var errs []error
 	if c.BotToken == "" {
 		errs = append(errs, errors.New("BOT_TOKEN is required"))
+	}
+	if (c.SightengineUser == "") != (c.SightengineSecret == "") {
+		errs = append(errs, errors.New("SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET are needed together"))
 	}
 	var err error
 	if c.SupportChatID, err = parseInt(get("SUPPORT_CHAT_ID", ""), true); err != nil {

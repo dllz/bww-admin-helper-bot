@@ -26,6 +26,7 @@ const (
 
 	maxTitle    = 60
 	maxCaption  = 200
+	maxEntered  = 3        // pictures a player can enter per contest, one at a time
 	maxFileSize = 20 << 20 // what bots can download
 
 	// A picture the player says nothing about goes to their ticket after this time.
@@ -420,7 +421,8 @@ func (p *Plugin) invitation(c *Contest) string {
 	} else {
 		s += "me"
 	}
-	s += " in a private chat and press <b>Enter it</b>. One picture per player, made by you, no AI."
+	s += " in a private chat and press <b>Enter it</b>. One picture per player at a time, made by you, no AI. You can replace it: up to " +
+		strconv.Itoa(maxEntered) + " pictures in total."
 	if !c.Ends.IsZero() {
 		s += "\nOpen until " + c.endText() + "."
 	}
@@ -495,6 +497,12 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 	if (pic == nil && problem == "") || p.hasEntry(ctx, c.ID, m.From.ID) {
 		return false
 	}
+	p.mu.Lock()
+	used := p.enteredBefore(ctx, c.ID, m.From.ID)
+	p.mu.Unlock()
+	if used >= maxEntered {
+		problem = fmt.Sprintf("you already entered %d pictures, and that's the most you can.", used)
+	}
 	if problem != "" && p.albumSeen(m) {
 		return false
 	}
@@ -557,6 +565,18 @@ func (p *Plugin) enteredBy(ctx context.Context, contest int, userID int64) bool 
 		}
 	}
 	return false
+}
+
+// enteredBefore counts the pictures a player entered in the contest, with those they took back. The caller
+// holds p.mu.
+func (p *Plugin) enteredBefore(ctx context.Context, contest int, userID int64) int {
+	n := 0
+	for _, e := range p.loadEntries(ctx, contest) {
+		if e.From.ID == userID && (e.entered() || e.State == stateWithdrawn) {
+			n++
+		}
+	}
+	return n
 }
 
 // ask stores the picture and asks the player whether it's for the contest.
@@ -673,8 +693,17 @@ func (p *Plugin) enter(ctx context.Context, cb *plugin.Callback, contest int, ke
 		return no
 	}
 	p.wakeUp()
-	_ = p.h.Edit(ctx, cb.ChatID, cb.MessageID, fmt.Sprintf("✅ Your picture is in the contest as <b>#%d</b>. Good luck!\n"+
-		"Want to enter a different one? Withdraw this one first, then send the new one.", e.No),
+	p.mu.Lock()
+	left := maxEntered - p.enteredBefore(ctx, contest, cb.UserID)
+	p.mu.Unlock()
+	more := fmt.Sprintf("Want to enter a different one? Withdraw this one first, then send the new one. You can do that %d more times.", left)
+	switch {
+	case left == 1:
+		more = "Want to enter a different one? Withdraw this one first, then send the new one. You can do that once more."
+	case left <= 0:
+		more = fmt.Sprintf("This was your last one: you can enter %d pictures per contest. If you withdraw it, you can't enter another.", maxEntered)
+	}
+	_ = p.h.Edit(ctx, cb.ChatID, cb.MessageID, fmt.Sprintf("✅ Your picture is in the contest as <b>#%d</b>. Good luck!\n", e.No)+more,
 		plugin.Button{Text: "↩️ Withdraw", Style: plugin.Red, Data: e.data("withdraw")})
 	return "You're in!"
 }
@@ -691,6 +720,8 @@ func (p *Plugin) confirm(ctx context.Context, userID int64, contest int, key str
 		return nil, "I already dealt with that picture. Send it again to enter it."
 	case p.enteredBy(ctx, contest, userID):
 		return nil, "You already have a picture in the contest. Withdraw it first."
+	case p.enteredBefore(ctx, contest, userID) >= maxEntered:
+		return nil, fmt.Sprintf("You already entered %d pictures in this contest, that's the most you can.", maxEntered)
 	}
 	c.Entered++
 	e.State, e.No = stateChecking, c.Entered
@@ -715,7 +746,14 @@ func (p *Plugin) withdraw(ctx context.Context, cb *plugin.Callback, contest int,
 		return "That picture isn't in the contest."
 	}
 	p.wakeUp()
-	_ = p.h.Edit(ctx, cb.ChatID, cb.MessageID, "↩️ You withdrew this picture. You can send another one while the contest is open.")
+	p.mu.Lock()
+	used := p.enteredBefore(ctx, contest, cb.UserID)
+	p.mu.Unlock()
+	text := "↩️ You withdrew this picture. You can send another one while the contest is open."
+	if used >= maxEntered {
+		text = fmt.Sprintf("↩️ You withdrew this picture. You entered %d pictures, so you can't enter another one in this contest.", used)
+	}
+	_ = p.h.Edit(ctx, cb.ChatID, cb.MessageID, text)
 	return "Withdrawn"
 }
 
@@ -813,7 +851,7 @@ func (p *Plugin) check(ctx context.Context, e *Entry) []aicheck.Result {
 		p.h.Log().Warn("download picture", "entry", e.No, "err", err)
 		return []aicheck.Result{{Checker: "Telegram", Err: "the picture couldn't be downloaded"}}
 	}
-	checks := aicheck.Run(ctx, img, p.checkers)
+	checks := aicheck.Run(ctx, img, p.checkers, e.Checks)
 	for _, r := range checks {
 		if r.Err != "" {
 			p.h.Log().Warn("AI check", "entry", e.No, "checker", r.Checker, "err", r.Err)

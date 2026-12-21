@@ -528,3 +528,29 @@ func TestChangeTheEnd(t *testing.T) {
 		t.Fatal(last(h.replies))
 	}
 }
+
+func TestAtMostThreePictures(t *testing.T) {
+	p, h, _ := setup(t)
+	run(p, "startcontest", "Wolf")
+	for i := 1; i <= maxEntered; i++ {
+		enter(t, p, h, 1, 10+i)
+		in := last(h.edits)
+		if i == maxEntered-1 && !strings.Contains(in.text, "once more") || i == maxEntered && !strings.Contains(in.text, "last one") {
+			t.Fatalf("%d: %s", i, in.text)
+		}
+		if got := press(t, p, 1, in, "Withdraw"); got != "Withdrawn" {
+			t.Fatal(got)
+		}
+	}
+	if s := last(h.edits).text; !strings.Contains(s, "can't enter another") {
+		t.Fatal(s)
+	}
+	if p.HandlePrivate(ctx, photo(1, 30)) || !strings.Contains(last(h.private).text, "already entered 3 pictures") {
+		t.Fatal("the fourth must go to the team, with the reason: " + last(h.private).text)
+	}
+	enter(t, p, h, 2, 40) // others still can
+	p.Process(ctx)
+	run(p, "stopcontest", "")
+	run(p, "startcontest", "Next")
+	enter(t, p, h, 1, 50) // a new contest starts from zero
+}

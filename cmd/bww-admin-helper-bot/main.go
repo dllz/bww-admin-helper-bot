@@ -191,6 +191,9 @@ func newPicContest(cfg config.Config, _ extract.Reader) (plugin.Plugin, error) {
 		}
 		checkers = append(checkers, g)
 	}
+	if cfg.SightengineUser != "" {
+		checkers = append(checkers, aicheck.NewSightengine(cfg.SightengineUser, cfg.SightengineSecret))
+	}
 	return piccontest.New(checkers...), nil
 }
 

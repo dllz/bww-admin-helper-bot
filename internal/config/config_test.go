@@ -59,3 +59,14 @@ func TestBadValues(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestSightengine(t *testing.T) {
+	vars := map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "-1001", "SIGHTENGINE_API_USER": "1"}
+	if _, err := Load(env(vars)); err == nil {
+		t.Fatal("the secret is missing")
+	}
+	vars["SIGHTENGINE_API_SECRET"] = "s"
+	if c, err := Load(env(vars)); err != nil || c.SightengineUser != "1" || c.SightengineSecret != "s" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}

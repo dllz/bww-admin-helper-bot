@@ -208,11 +208,23 @@ func TestFileLabels(t *testing.T) {
 func TestRunKeepsGoingWhenACheckFails(t *testing.T) {
 	down := NewOpenAI("key")
 	down.url = "http://127.0.0.1:1"
-	rs := Run(context.Background(), append(png[:len(png):len(png)], "trainedAlgorithmicMedia"...), []Checker{down})
+	rs := Run(context.Background(), append(png[:len(png):len(png)], "trainedAlgorithmicMedia"...), []Checker{down}, nil)
 	if len(rs) != 2 || rs[0].Checker != "OpenAI" || rs[0].Err != "couldn't be reached" || !Failed(rs) || Highest(rs) != Likely {
 		t.Fatalf("%+v", rs)
 	}
-	if rs := Run(context.Background(), []byte("GIF89a"), []Checker{down}); !strings.Contains(rs[0].Err, "JPEG") {
+	if rs := Run(context.Background(), []byte("GIF89a"), []Checker{down}, nil); !strings.Contains(rs[0].Err, "JPEG") {
 		t.Fatalf("%+v", rs)
+	}
+}
+
+func TestGoogleRefusal(t *testing.T) {
+	for reason, want := range map[string]string{"BILLING_DISABLED": "billing is off", "SERVICE_DISABLED": "isn't enabled",
+		"IAM_PERMISSION_DENIED": "missing a role", "OTHER": "has to be requested"} {
+		if got := googleRefusal([]byte(`{"error":{"details":[{"links":[]},{"reason":"` + reason + `"}]}}`)); !strings.Contains(got, want) {
+			t.Errorf("%s: %s", reason, got)
+		}
+	}
+	if got := googleRefusal([]byte("<html>")); !strings.Contains(got, "has to be requested") {
+		t.Error(got)
 	}
 }

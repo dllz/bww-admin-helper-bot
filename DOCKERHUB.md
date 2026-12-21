@@ -81,6 +81,7 @@ volumes:
 | `OPENAI_API_KEY` | | | `piccontest`: check pictures for OpenAI's marks |
 | `GOOGLE_APPLICATION_CREDENTIALS` | | | `piccontest`: path in the container of a Google service account key (JSON) with access to Verify AI |
 | `GOOGLE_CLOUD_PROJECT` | | | `piccontest`: only if it isn't the key's own project |
+| `SIGHTENGINE_API_USER`, `SIGHTENGINE_API_SECRET` | | | `piccontest`: ask Sightengine how likely a picture is AI-made |
 
 The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Staff set them in Telegram, and they're stored in the database.
 
