@@ -122,17 +122,17 @@ func (p *Plugin) Commands() []plugin.Command {
 		{Name: "topgifs", Keywords: "status list choices winners", Description: "This week's top players and their GIF choices", Handle: p.cmdStatus,
 			Help: "/topgifs: this week's top players and their GIF choices"},
 		{Name: "topgifsnow", Confirm: true, Keywords: "start round resend nudge", Description: "Invite the top 3 now, or one player (in their ticket / by ID)", AdminOnly: true, Handle: p.cmdNow,
-			Help: "/topgifsnow [user id]: in a player's ticket or with an ID, invite just that top player; in General, the whole top 3 (admins)"},
+			Help: "/topgifsnow [user id]: in a player's ticket or with an ID, invite just that top player; in General, the whole top 3"},
 		{Name: "settopgifs", Confirm: true, Keywords: "schedule time change configure", Description: "When top players are picked: /settopgifs <day> <hour UTC>", AdminOnly: true, Handle: p.cmdSchedule,
-			Help: "/settopgifs &lt;day&gt; &lt;hour UTC&gt;: when each week's top players are picked (admins)"},
+			Help: "/settopgifs &lt;day&gt; &lt;hour UTC&gt;: when each week's top players are picked"},
 		{Name: "settopgifhere", Confirm: true, Keywords: "requests location move", Description: "Post GIF requests in this topic", AdminOnly: true, Handle: p.cmdHere,
-			Help: "/settopgifhere: post GIF requests in this topic (admins)"},
+			Help: "/settopgifhere: post GIF requests in this topic"},
 		{Name: "transfergif", Confirm: true, Keywords: "give move swap share", Description: "A top player gave their GIF to someone: /transfergif [from] [to]", AdminOnly: true, Handle: p.cmdTransfer,
 			Help: "/transfergif [from id] [to id]: a top player gave their GIF to someone else. In the new player's ticket, " +
-				"no IDs shows a button per top player (admins)"},
+				"no IDs shows a button per top player"},
 		{Name: "givegif", Confirm: true, Keywords: "start flow anyone someone transfer gift grant add invite", Description: "Let anyone choose a GIF: /givegif [user id or @username]", AdminOnly: true, Handle: p.cmdGive,
 			Help: "/givegif [user id or @username]: let anyone choose a personal GIF, top player or not; " +
-				"in their ticket no id is needed (admins)"},
+				"in their ticket no id is needed"},
 	}
 }
 
@@ -511,7 +511,7 @@ func (p *Plugin) ignore(ctx context.Context, c *plugin.Callback) string {
 
 func (p *Plugin) markDone(ctx context.Context, c *plugin.Callback, arg string) string {
 	if !p.h.IsAdmin(ctx, c.UserID) {
-		return "Only admins can mark this done."
+		return "Only members of this group can mark this done."
 	}
 	userID, err := strconv.ParseInt(arg, 10, 64)
 	if err != nil {
@@ -732,7 +732,7 @@ func short(s string, n int) string {
 // transferPressed handles the admins' answer to askText.
 func (p *Plugin) transferPressed(ctx context.Context, c *plugin.Callback, action, arg string) string {
 	if !p.h.IsAdmin(ctx, c.UserID) {
-		return "Only admins can transfer GIFs."
+		return "Only members of this group can transfer GIFs."
 	}
 	if action == "xno" {
 		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "🎞 Not a transferred top-player GIF ("+html.EscapeString(c.UserName)+").")

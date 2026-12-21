@@ -59,6 +59,22 @@ var migrations = []string{
 		value  TEXT NOT NULL,
 		PRIMARY KEY (plugin, key)
 	);`,
+	// The "are you human" question for people without games, and their messages until they answer it.
+	`CREATE TABLE captchas (
+		user_id      INTEGER PRIMARY KEY,
+		passed       INTEGER NOT NULL DEFAULT 0,
+		answer       INTEGER NOT NULL DEFAULT 0,
+		msg_id       INTEGER NOT NULL DEFAULT 0,
+		wrong        INTEGER NOT NULL DEFAULT 0,
+		asked_at     INTEGER NOT NULL DEFAULT 0,
+		locked_until INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE TABLE held_messages (
+		user_id INTEGER NOT NULL,
+		msg_id  INTEGER NOT NULL,
+		data    TEXT NOT NULL,
+		PRIMARY KEY (user_id, msg_id)
+	);`,
 }
 
 // Ticket is a user who has written to the bot, and their topic.

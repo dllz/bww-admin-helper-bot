@@ -228,6 +228,7 @@ type fakeStats struct {
 	err     error
 	summary *bww.Summary
 	calls   int
+	noGames bool
 }
 
 func (s *fakeStats) PlayerSummary(context.Context, int64, int64) (*bww.Summary, error) {
@@ -237,6 +238,9 @@ func (s *fakeStats) PlayerSummary(context.Context, int64, int64) (*bww.Summary, 
 func (s *fakeStats) PlayerStats(context.Context, int64) (*bww.PlayerStats, error) {
 	if s.err != nil {
 		return nil, s.err
+	}
+	if s.noGames {
+		return nil, nil
 	}
 	return &bww.PlayerStats{GamesPlayed: 7}, nil
 }

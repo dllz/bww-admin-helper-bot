@@ -112,10 +112,10 @@ func (p *Plugin) Commands() []plugin.Command {
 	return []plugin.Command{
 		{Name: "startcontest", Description: "Start a picture contest", AdminOnly: true, Confirm: true,
 			Keywords: "photo image picture competition submissions new open",
-			Help:     "/startcontest [days]d &lt;title&gt;: start a picture contest, e.g. /startcontest 7d Best wolf (admins)", Handle: p.cmdStart},
+			Help:     "/startcontest [days]d &lt;title&gt;: start a picture contest, e.g. /startcontest 7d Best wolf", Handle: p.cmdStart},
 		{Name: "stopcontest", Description: "Close the picture contest and post the results", AdminOnly: true, Confirm: true,
 			Keywords: "photo image picture competition end finish close cancel",
-			Help:     "/stopcontest: close the picture contest and post the results (admins)", Handle: p.cmdStop},
+			Help:     "/stopcontest: close the picture contest and post the results", Handle: p.cmdStop},
 		{Name: "contestresults", Description: "Ranking of the picture contest",
 			Keywords: "photo image picture competition ratings score winner standings status",
 			Help:     "/contestresults: the picture contest's ranking so far", Handle: p.cmdResults},

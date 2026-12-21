@@ -15,11 +15,12 @@ Source, issues and docs: **https://github.com/dllz/bww-admin-helper-bot**
 - 🔁 **Two-way replies and edit sync.** Replies show as replies on both sides, and edits are mirrored.
 - 📝 **Internal notes.** Staff messages starting with `//` never reach the user.
 - 🚫 **Bans.** `/ban` and `/unban` work in a topic, and `/ban <id>` and `/unban <id>` work from General, even for people who never wrote to the bot.
+- 🤖 **Spam check.** With stats on, people who never played a game answer a small sum before their messages reach staff.
 - ✅ **Tickets.** `/close` closes a ticket, and it reopens automatically when the user writes again. A deleted topic is recreated.
 - 🔄 **Takeover.** It can take over existing Livegram topics (`Name | @username`) as they come up, or with `/link`.
 - 🐺 **Black Werewolf stats.** `/stats`, `/groupstats`, `/topplayers` and `/live` work in any group the bot is in.
 - 🛡️ **Survives API outages.** If the stats API is down, messages are still relayed and stats commands just say so.
-- ⚙️ **Settings from Telegram.** Admins run `/setgroup`, `/setgreeting`, `/setautoreply` and `/settings`.
+- ⚙️ **Settings from Telegram.** Staff run `/setgroup`, `/setgreeting`, `/setautoreply` and `/settings`.
 - 🪶 **Small and simple.** One static Go binary, about 6 MB compressed, distroless, runs as non-root. The data lives in a single SQLite file.
 
 ## Quick start
@@ -37,7 +38,7 @@ docker run -d --name bww-admin-helper-bot --restart unless-stopped \
   stubbornrobot/bww-admin-helper-bot:latest
 ```
 
-5. In the support group's General topic, as an admin, run `/settings`. If you use stats, also run `/setgroup <your Werewolf group id>`.
+5. In the support group's General topic, run `/settings`. If you use stats, also run `/setgroup <your Werewolf group id>`.
 
 At startup the bot checks the group and its own rights. If something is wrong, it exits with a message saying what to fix.
 
@@ -79,7 +80,7 @@ volumes:
 | `GOOGLE_APPLICATION_CREDENTIALS` | | | `piccontest`: path in the container of a Google service account key (JSON) with access to Verify AI |
 | `GOOGLE_CLOUD_PROJECT` | | | `piccontest`: only if it isn't the key's own project |
 
-The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Admins set them in Telegram, and they're stored in the database.
+The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Staff set them in Telegram, and they're stored in the database.
 
 ## Volumes and permissions
 
@@ -111,7 +112,7 @@ Images are built for **linux/amd64**.
 
 **Anywhere in the support group (staff):** `/ping`, `/ban <id> [reason]`, `/unban <id>`, `/banned`, `/tickets`, `/help`, `/find <words>` (or `@yourbot <words>` after turning on `/setinline` in @BotFather) to search the commands
 
-**Settings (support-group admins):** `/scan`, `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
+**Settings (staff):** `/scan`, `/settings`, `/setgroup <id>`, `/setgreeting <text>`, `/setautoreply <text|off>`
 
 **Stats (everyone, any group):** `/stats` (or reply to someone, or `/stats <id>`), `/groupstats`, `/topplayers`, `/live`
 

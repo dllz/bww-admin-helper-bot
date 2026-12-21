@@ -30,6 +30,12 @@ system that one group fully controls and can extend.
 - `/close` closes the ticket and the topic. It reopens when the user writes again. If a
   topic is deleted by hand, a new one is made on the next message.
 - If the user blocked the bot, the topic says the reply wasn't delivered.
+- **Spam check** (needs the stats API): someone who never played a Black Werewolf game gets a small sum with
+  answer buttons before their messages reach staff. Their messages (up to 20) are held and delivered once they
+  answer. They're asked only once; three wrong answers lock them out for an hour. Players with games never see
+  it, and if the API is down new people are let through.
+- Everyone in the support group is staff and can use every command and button. They don't need to be a Telegram
+  admin there, so only add people you trust.
 
 **Taking over from Livegram (or another bot)**
 
@@ -68,7 +74,7 @@ the small interface in `internal/plugin`.
     7 days, or any number of days up to 90. In a ticket topic the ID is optional, so `/lastgames 14` is that user's last
     14 days. In General without an ID it shows everyone being checked. Long periods can take a few minutes,
     because the bot reads the group's games 25 at a time and stays under the API's rate limit.
-  - `/checks` lists running checks, and `/setcheckgames <n>` (admins) sets the default.
+  - `/checks` lists running checks, and `/setcheckgames <n>` sets the default.
   - The weekly reports count games across all groups, since the API gives a per-player total. `/lastgames` counts
     only your group, so the two can differ.
 - `topgifs`: each week's top 3 players may choose a personal GIF.
@@ -81,7 +87,7 @@ the small interface in `internal/plugin`.
     **🙈 Not for my top-player GIF, ignore** button lets them say otherwise; that lasts until they're
     a top player again.
   - When they send `<Purpose> <GifHash>`, their ticket gets a ready `/addgif <Purpose> <GifHash> <UserID>`
-    with a **✅ Mark done** button (admins only). Pressing it shows who did it and tells the player.
+    with a **✅ Mark done** button. Pressing it shows who did it and tells the player.
     After that their messages are ordinary ones again.
   - Players who haven't started the bot are listed, so admins can nudge them. `/topgifsnow` in a player's
     ticket (or `/topgifsnow <user id>`) then invites just that player; in General it reruns the whole top 3.
@@ -98,14 +104,14 @@ the small interface in `internal/plugin`.
     people who have messaged the bot and on the group's top list; IDs are checked against the stats API.
     A GIF someone was given can't be passed on.
   - `/givegif` in anyone's ticket (or `/givegif <user id or @username>`) starts the same GIF steps for them,
-    top player or not (admins only). It doesn't use up a top player's GIF, and a new weekly round doesn't cancel
+    top player or not. It doesn't use up a top player's GIF, and a new weekly round doesn't cancel
     one that's less than a week old.
   - A top player who couldn't be invited gets their invitation as soon as they message the bot.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
 
 - `piccontest`: a picture contest with an AI check and ratings.
-  - `/startcontest <title>` (admins) opens a contest and a new topic for it. `/startcontest 7d <title>` also closes it
+  - `/startcontest <title>` opens a contest and a new topic for it. `/startcontest 7d <title>` also closes it
     after 7 days. The bot answers with a text you can post for the players.
   - While a contest is open and a player sends the bot a picture, it asks whether to enter it. **✅ Enter it** puts it in the
     contest. **✖️ No, it's for the team** sends it to their ticket as usual, and so does not answering for 10 minutes.
@@ -113,7 +119,7 @@ the small interface in `internal/plugin`.
   - Entered pictures are checked for signs of AI and posted in the contest's topic with the result and buttons from 1 to 5.
     Everyone in the support group can rate each picture once, change it, or take it back by pressing the same number.
     If a check failed, a button repeats it.
-  - `/contestresults` shows the ranking. `/stopcontest` (admins) closes the contest and posts the ranking in its topic.
+  - `/contestresults` shows the ranking. `/stopcontest` closes the contest and posts the ranking in its topic.
   - The AI checks. Each is optional, and pictures are only sent to the companies you set up (players are told which):
 
     | Check | Finds | Needs |
@@ -134,7 +140,7 @@ the small interface in `internal/plugin`.
   To turn it on, send `/setinline` to [@BotFather](https://t.me/BotFather), then restart the bot.
 - `/help` lists everything.
 
-**Settings** (support-group admins, stored in the database)
+**Settings** (anyone in the support group, stored in the database)
 - `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.
 - `/setgreeting <text>`: the reply to /start. `/setautoreply <text>`: sent once when a new ticket opens (`off` to disable).
 - `/settings`: show everything.
@@ -173,7 +179,7 @@ failures the bot stops calling the API for a minute.
    group to [@RawDataBot](https://t.me/RawDataBot).
 5. Copy [`.env.example`](.env.example) to `.env` and fill in `BOT_TOKEN` and
    `SUPPORT_CHAT_ID`, plus `BWW_API_URL` and `BWW_API_HEADERS` if you want stats.
-6. Start the bot, then in the support group's General topic (as an admin):
+6. Start the bot, then in the support group's General topic:
    - `/setgroup <your Werewolf group id>`
    - optionally `/setgreeting <text>` and `/setautoreply <text>`
    - `/settings` shows the current values.

@@ -39,6 +39,7 @@ type App struct {
 	now         func() time.Time
 
 	locks  sync.Map // user id -> *sync.Mutex; serialises topic creation per user
+	gates  sync.Map // user id -> *sync.Mutex; serialises the captcha per user
 	hinted sync.Map // thread id -> true once the "topic not linked" hint was posted
 
 	setMu sync.RWMutex
@@ -77,8 +78,10 @@ func (a *App) SetLifetime(ctx context.Context) { a.lifetime = ctx }
 // Wait blocks until background work has finished (used on shutdown).
 func (a *App) Wait() { a.bgWG.Wait() }
 
-func (a *App) lock(userID int64) func() {
-	m, _ := a.locks.LoadOrStore(userID, &sync.Mutex{})
+func (a *App) lock(userID int64) func() { return lockIn(&a.locks, userID) }
+
+func lockIn(locks *sync.Map, userID int64) func() {
+	m, _ := locks.LoadOrStore(userID, &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	mu.Lock()
 	return mu.Unlock
@@ -135,11 +138,18 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 	} else if ban != nil {
 		return
 	}
-	name, args, isCmd := command(m.Text, a.botUsername)
-	if isCmd && name == "start" {
+	if name, _, ok := command(m.Text, a.botUsername); ok && name == "start" {
 		a.answer(ctx, m, a.greeting(), false)
 		return
 	}
+	if a.captchaGate(ctx, m) {
+		a.deliverPrivate(ctx, m)
+	}
+}
+
+// deliverPrivate handles a private message from someone who may write to the bot.
+func (a *App) deliverPrivate(ctx context.Context, m *models.Message) {
+	name, args, isCmd := command(m.Text, a.botUsername)
 	if a.pluginPrivate(ctx, m) {
 		return
 	}

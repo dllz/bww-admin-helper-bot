@@ -73,7 +73,7 @@ func (p *Plugin) Commands() []plugin.Command {
 			Help: "/stopcheckgames [user id]: stop a games check (/cancelcheck does the same)"},
 		{Name: "cancelcheck", Description: "Same as /stopcheckgames", Handle: p.cmdCancel},
 		{Name: "setcheckgames", Confirm: true, Keywords: "change target number amount configure", Description: "Default weekly games for /checkgames", AdminOnly: true, Handle: p.cmdSetDefault,
-			Help: "/setcheckgames &lt;games&gt;: default weekly games for /checkgames (admins)"},
+			Help: "/setcheckgames &lt;games&gt;: default weekly games for /checkgames"},
 	}
 }
 

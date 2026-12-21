@@ -14,7 +14,7 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 )
 
-// Settings are stored in the database and changed by support-group admins with commands.
+// Settings are stored in the database and changed by support-group members with commands.
 const (
 	keyWerewolfGroup = "werewolf_group_id"
 	keyGreeting      = "greeting"
@@ -71,7 +71,8 @@ func (a *App) saveSetting(ctx context.Context, key, value string) error {
 	return a.LoadSettings(ctx)
 }
 
-// isAdmin reports whether the sender is an admin of the support group.
+// isAdmin reports whether the sender may do admin things: everyone in the support group can.
+// Players are never in it, they only talk through the bot.
 func (a *App) isAdmin(ctx context.Context, m *models.Message) bool {
 	if m.SenderChat != nil {
 		return m.SenderChat.ID == a.cfg.SupportChatID // anonymous admin
@@ -82,19 +83,27 @@ func (a *App) isAdmin(ctx context.Context, m *models.Message) bool {
 	return a.isAdminID(ctx, m.From.ID)
 }
 
+// inSupportGroup asks Telegram whether the user is in the support group.
+func (a *App) inSupportGroup(ctx context.Context, userID int64) (bool, error) {
+	m, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: userID})
+	if err != nil {
+		return false, err
+	}
+	return m.Owner != nil || m.Administrator != nil || m.Member != nil || (m.Restricted != nil && m.Restricted.IsMember), nil
+}
+
 func (a *App) isAdminID(ctx context.Context, userID int64) bool {
-	member, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: userID})
+	in, err := a.inSupportGroup(ctx, userID)
 	if err != nil {
 		a.log.Warn("admin check", "err", err)
-		return false
 	}
-	return member.Owner != nil || member.Administrator != nil
+	return in
 }
 
 // settingsCommand handles /settings, /setgroup, /setgreeting and /setautoreply.
 func (a *App) settingsCommand(ctx context.Context, m *models.Message, name, args string) {
 	if name != "settings" && !a.isAdmin(ctx, m) {
-		a.reply(ctx, m, "Only admins of this group can change settings.", false)
+		a.reply(ctx, m, "Only members of this group can change settings.", false)
 		return
 	}
 	off := strings.EqualFold(args, "off") || strings.EqualFold(args, "reset")

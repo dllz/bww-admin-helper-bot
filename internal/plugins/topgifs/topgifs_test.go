@@ -332,7 +332,7 @@ func TestPlayerSendsGifAndAdminMarksDone(t *testing.T) {
 		len(req.buttons) != 1 || req.buttons[0].Data != "done:2" {
 		t.Fatalf("request: %+v", req)
 	}
-	if got := press(p, 5, false, "done:2"); !strings.Contains(got, "Only admins") {
+	if got := press(p, 5, false, "done:2"); !strings.Contains(got, "Only members") {
 		t.Fatalf("non-admin: %q", got)
 	}
 	press(p, 99, false, "done:2")
@@ -428,7 +428,7 @@ func TestRandomGifAsksAdminsAndTransfers(t *testing.T) {
 		t.Fatal("only ask once a round")
 	}
 
-	if got := press(p, 7, false, "xfer:3:5"); !strings.Contains(got, "Only admins") {
+	if got := press(p, 7, false, "xfer:3:5"); !strings.Contains(got, "Only members") {
 		t.Fatalf("non-admin: %q", got)
 	}
 	edits := len(h.edits)

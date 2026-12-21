@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -51,12 +52,21 @@ func TestPing(t *testing.T) {
 	}
 }
 
-func TestSettingsAdminOnly(t *testing.T) {
+func TestEveryMemberCountsAsAdmin(t *testing.T) {
 	e := newEnv(t, false)
 	e.tg.nonAdmins = map[int64]bool{staffer.ID: true}
 	e.handle(inGeneral(1, "/setgroup -100123"))
-	if e.app.werewolfGroup() != -1001 || !strings.Contains(e.tg.lastSend(), "Only admins") {
-		t.Fatalf("non-admin changed settings: %d %q", e.app.werewolfGroup(), e.tg.lastSend())
+	if e.app.werewolfGroup() != -100123 || !e.app.isAdminID(context.Background(), staffer.ID) {
+		t.Fatalf("a normal member was refused: %q", e.tg.lastSend())
+	}
+}
+
+func TestSettingsMembersOnly(t *testing.T) {
+	e := newEnv(t, false)
+	e.tg.outsiders = map[int64]bool{staffer.ID: true}
+	e.handle(inGeneral(1, "/setgroup -100123"))
+	if e.app.werewolfGroup() != -1001 || !strings.Contains(e.tg.lastSend(), "Only members") {
+		t.Fatalf("outsider changed settings: %d %q", e.app.werewolfGroup(), e.tg.lastSend())
 	}
 	// anonymous admins post as the group itself
 	m := inGeneral(2, "/setgroup -100123")

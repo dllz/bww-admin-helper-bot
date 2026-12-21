@@ -139,7 +139,7 @@ type Host interface {
 	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
 	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
 	Relay(ctx context.Context, m *models.Message)
-	// IsAdmin reports whether the user is an admin of the support group.
+	// IsAdmin reports whether the user may do admin things: everyone in the support group can.
 	IsAdmin(ctx context.Context, userID int64) bool
 	// BotUsername is this bot's @username, without the @.
 	BotUsername() string

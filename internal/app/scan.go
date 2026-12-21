@@ -196,7 +196,7 @@ func (a *App) editStatus(ctx context.Context, msgID int, text string) {
 // rescan handles /scan: forget progress and look for old topics again.
 func (a *App) rescan(ctx context.Context, m *models.Message) {
 	if !a.isAdmin(ctx, m) {
-		a.reply(ctx, m, "Only admins of this group can start a scan.", false)
+		a.reply(ctx, m, "Only members of this group can start a scan.", false)
 		return
 	}
 	if a.scanning.Load() {

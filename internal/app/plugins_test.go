@@ -54,10 +54,10 @@ func TestPluginCommandsAreRouted(t *testing.T) {
 	if !strings.Contains(e.tg.lastSend(), "/hello: test") {
 		t.Fatal("plugin help missing")
 	}
-	e.tg.nonAdmins = map[int64]bool{staffer.ID: true}
+	e.tg.outsiders = map[int64]bool{staffer.ID: true}
 	e.handle(inGeneral(602, "/secret"))
-	if len(p.calls) != 1 || !strings.Contains(e.tg.lastSend(), "Only admins") {
-		t.Fatal("admin-only plugin command ran for a non-admin")
+	if len(p.calls) != 1 || !strings.Contains(e.tg.lastSend(), "Only members") {
+		t.Fatal("admin-only plugin command ran for an outsider")
 	}
 	if len(e.app.StaffBotCommands()) != len(coreList)+2 {
 		t.Fatal("plugin commands not listed")

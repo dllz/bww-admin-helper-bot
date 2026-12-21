@@ -62,7 +62,7 @@ func (a *App) pluginCommand(ctx context.Context, m *models.Message, t *store.Tic
 		return false
 	}
 	if pc.cmd.AdminOnly && !a.isAdmin(ctx, m) {
-		a.reply(ctx, m, "Only admins of this group can use /"+name+".", false)
+		a.reply(ctx, m, "Only members of this group can use /"+name+".", false)
 		return true
 	}
 	call := &plugin.Call{Msg: m, Args: args}
@@ -221,6 +221,10 @@ func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
 			return
 		}
 	} else if chatID != a.cfg.SupportChatID {
+		return
+	}
+	if private && name == captchaName {
+		notice = a.captchaPressed(ctx, q.From.ID, msgID, data)
 		return
 	}
 	for _, p := range a.plugins {

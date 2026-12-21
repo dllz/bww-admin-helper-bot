@@ -25,7 +25,7 @@ var cleanupPace = 40 * time.Millisecond
 
 func (a *App) cleanupNotes(ctx context.Context, m *models.Message) {
 	if !a.isAdmin(ctx, m) {
-		a.reply(ctx, m, "Only admins of this group can do this.", false)
+		a.reply(ctx, m, "Only members of this group can do this.", false)
 		return
 	}
 	if a.scanning.Load() {

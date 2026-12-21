@@ -19,7 +19,6 @@ type commandInfo struct {
 	Desc     string
 	Keywords string // other words people may search for
 	Section  string // heading in /help ("" = not listed there)
-	Admin    bool
 	// Confirm: picking it in the inline search posts what it does instead of running it at once,
 	// because it needs arguments or isn't something to do by accident.
 	Confirm bool
@@ -30,7 +29,7 @@ const (
 	secTicket   = "In a ticket topic"
 	secAnywhere = "Anywhere in this group"
 	secStats    = "Black Werewolf stats"
-	secSettings = "Settings (admins)"
+	secSettings = "Settings"
 	secPlugins  = "Plugins"
 )
 
@@ -58,11 +57,11 @@ var coreList = []commandInfo{
 	{Name: "tickets", Desc: "Ticket counts", Section: secAnywhere, Keywords: "open total number many"},
 	{Name: "ping", Desc: "Check the bot is running", Section: secAnywhere, Keywords: "alive online status uptime working"},
 	{Name: "settings", Desc: "Show settings", Section: secSettings, Keywords: "config options"},
-	{Name: "setgroup", Args: "<id>", Desc: "Set your Werewolf group (top players, stats)", Section: secSettings, Admin: true, Confirm: true,
+	{Name: "setgroup", Args: "<id>", Desc: "Set your Werewolf group (top players, stats)", Section: secSettings, Confirm: true,
 		Keywords: "assign change configure"},
-	{Name: "setgreeting", Args: "<text>", Desc: "Set the /start message", Section: secSettings, Admin: true, Confirm: true,
+	{Name: "setgreeting", Args: "<text>", Desc: "Set the /start message", Section: secSettings, Confirm: true,
 		Keywords: "welcome hello change configure"},
-	{Name: "setautoreply", Args: "<text> | off", Desc: "Set the reply sent when a new ticket opens", Section: secSettings, Admin: true, Confirm: true,
+	{Name: "setautoreply", Args: "<text> | off", Desc: "Set the reply sent when a new ticket opens", Section: secSettings, Confirm: true,
 		Keywords: "automatic answer change configure"},
 	{Name: "scan", Desc: "Look for old (Livegram) ticket topics again", Section: secSettings, Confirm: true,
 		Keywords: "import migrate search"},
@@ -114,7 +113,7 @@ func (a *App) commandList() []commandInfo {
 	for _, p := range a.plugins {
 		for _, c := range p.Commands() {
 			ci := commandInfo{Name: strings.ToLower(c.Name), Desc: c.Description, Keywords: c.Keywords,
-				Admin: c.AdminOnly, Confirm: c.Confirm, help: c.Help}
+				Confirm: c.Confirm, help: c.Help}
 			if c.Help != "" {
 				ci.Section = secPlugins
 			}
@@ -233,9 +232,6 @@ func (a *App) inlineResult(c commandInfo) models.InlineQueryResult {
 	if c.Args != "" {
 		title += " " + c.Args
 	}
-	if c.Admin {
-		desc += " (admins)"
-	}
 	content := &models.InputTextMessageContent{MessageText: "/" + c.Name + "@" + a.botUsername}
 	if c.Confirm {
 		desc = "ℹ️ " + desc
@@ -250,12 +246,11 @@ func (a *App) isSupportMember(ctx context.Context, userID int64) bool {
 	if until, ok := a.members.Load(userID); ok && a.now().Before(until.(time.Time)) {
 		return true
 	}
-	m, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: userID})
+	in, err := a.inSupportGroup(ctx, userID)
 	if err != nil {
 		a.log.Info("support member check", "err", err)
-		return false
 	}
-	if m.Owner == nil && m.Administrator == nil && m.Member == nil && (m.Restricted == nil || !m.Restricted.IsMember) {
+	if !in {
 		return false
 	}
 	a.members.Store(userID, a.now().Add(staffCacheTime))
