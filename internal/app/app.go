@@ -165,7 +165,7 @@ func (a *App) onPrivate(ctx context.Context, m *models.Message) {
 // deliverPrivate handles a private message from someone who may write to the bot.
 func (a *App) deliverPrivate(ctx context.Context, m *models.Message) {
 	name, args, isCmd := command(m.Text, a.botUsername)
-	if a.pluginPrivate(ctx, m) {
+	if a.pluginPrivate(ctx, m) != "" {
 		return
 	}
 	if isCmd {

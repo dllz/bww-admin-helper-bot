@@ -699,7 +699,7 @@ func (p *Plugin) askTransfer(ctx context.Context, m *models.Message) bool {
 		return false
 	}
 	k := askedPrefix + strconv.FormatInt(m.From.ID, 10)
-	if v, _, _ := p.h.Data().Get(ctx, k); v == round {
+	if v, _, _ := p.h.Data().Get(ctx, k); v == round && !plugin.Reprocessing(ctx) {
 		return false
 	}
 	if err := p.h.Data().Set(ctx, k, round); err != nil {

@@ -117,7 +117,11 @@ func (h *pluginHost) sendHTML(ctx context.Context, chatID int64, threadID int, t
 }
 
 // sendReply sends an HTML message, as a reply to replyTo when it isn't 0.
-func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, replyTo int, text string, buttons []plugin.Button) (*models.Message, error) {
+func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, replyTo int, text string, buttons []plugin.Button) (msg *models.Message, err error) {
+	defer func() { noteSent(ctx, chatID, err) }()
+	if r := rerunOf(ctx); r != nil && r.user == chatID && r.total == 0 && replyTo == 0 {
+		replyTo = r.replyTo // so the player sees which old message this is about
+	}
 	p := &bot.SendMessageParams{
 		ChatID: chatID, MessageThreadID: threadID, Text: text, ParseMode: models.ParseModeHTML,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
@@ -126,7 +130,7 @@ func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, repl
 		p.ReplyParameters = &models.ReplyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 	}
 	send := func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) }
-	msg, err := withRetry(ctx, send)
+	msg, err = withRetry(ctx, send)
 	if oldServer(err) {
 		p.Text = reTime.ReplaceAllString(text, "")
 		msg, err = withRetry(ctx, send)
@@ -183,6 +187,9 @@ func (h *pluginHost) Send(ctx context.Context, chatID int64, threadID int, text 
 		chatID = h.app.cfg.SupportChatID
 	}
 	id, _, err := h.SendRich(ctx, chatID, threadID, 0, text, buttons...)
+	if r := rerunOf(ctx); err == nil && r != nil && r.user == chatID {
+		r.unseen = append(r.unseen, strings.TrimSpace(mirrorNote("", text, true, buttonNames(buttons))))
+	}
 	return id, err
 }
 
@@ -279,9 +286,18 @@ func (h *pluginHost) editHTML(ctx context.Context, chatID int64, messageID int, 
 }
 
 func (h *pluginHost) Relay(ctx context.Context, m *models.Message) {
-	if m.From != nil && copyable(m) {
-		h.app.userMessage(ctx, m)
+	if m.From == nil || !copyable(m) {
+		return
 	}
+	// A message that /process runs again is in the ticket already, also when it's only passed on later,
+	// such as a picture that turns out not to be for the contest. Without an ID it came from another bot.
+	if m.ID == 0 {
+		return
+	}
+	if there, err := h.app.st.TopicMsgFor(ctx, m.From.ID, m.ID); err == nil && there != 0 {
+		return
+	}
+	h.app.userMessage(ctx, m)
 }
 
 func (h *pluginHost) IsAdmin(ctx context.Context, userID int64) bool {
@@ -291,14 +307,14 @@ func (h *pluginHost) IsAdmin(ctx context.Context, userID int64) bool {
 func (h *pluginHost) WerewolfGroup() int64 { return h.app.werewolfGroup() }
 func (h *pluginHost) BotUsername() string  { return h.app.botUsername }
 
-// pluginPrivate offers a private message to plugins; true means one of them handled it.
-func (a *App) pluginPrivate(ctx context.Context, m *models.Message) bool {
+// pluginPrivate offers a private message to plugins. It returns the name of the one that handled it, or "".
+func (a *App) pluginPrivate(ctx context.Context, m *models.Message) string {
 	for _, p := range a.plugins {
 		if ph, ok := p.(plugin.PrivateHandler); ok && ph.HandlePrivate(ctx, m) {
-			return true
+			return p.Name()
 		}
 	}
-	return false
+	return ""
 }
 
 // pluginGroup offers a staff message outside ticket topics to plugins; true means one of them handled it.

@@ -124,6 +124,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		if needTicket() {
 			a.deleteMessage(ctx, m, t, name)
 		}
+	case "process":
+		a.processCommand(ctx, m, t)
 	case "makeprivate":
 		if needTicket() {
 			a.makePrivate(ctx, m, t)

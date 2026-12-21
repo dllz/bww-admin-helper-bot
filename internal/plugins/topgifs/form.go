@@ -262,6 +262,15 @@ func (p *Plugin) askNext(ctx context.Context, m *models.Message, d *draft, note 
 	_, _ = p.h.ReplyPrivate(ctx, m, text, buttons...)
 }
 
+// OpenForm implements plugin.FormHolder.
+func (p *Plugin) OpenForm(ctx context.Context, userID int64, staff bool) string {
+	inv := p.invite(ctx, userID)
+	if staff || inv == nil || !inv.open() || inv.Draft == nil || inv.Draft.Asked == "" || p.h.Now().Sub(inv.Draft.At) > draftTime {
+		return ""
+	}
+	return "the form for their GIF"
+}
+
 // formPressed handles the form's buttons.
 func (p *Plugin) formPressed(ctx context.Context, c *plugin.Callback, action string) string {
 	inv := p.invite(ctx, c.UserID)

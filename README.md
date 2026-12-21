@@ -24,6 +24,10 @@ system that one group fully controls and can extend.
   Bots can only delete messages less than 48 hours old in the user's chat. `/d` and `/del` do the same.
 - `/makeprivate` as a reply to a message you sent takes it back from the user's chat but keeps it in
   the ticket as an internal note (same 48-hour limit).
+- `/process` as a reply to an older message checks it again as if it was just sent, for messages from before the bot understood them.
+  In a ticket, reply to a player's message: a request for a special, a name to book, a GIF choice or a contest picture is picked up
+  for that player, who gets the usual answer and buttons in private. The message isn't posted in the ticket again, and the bot says what
+  came of it. Outside tickets, reply to a colleague's message about a special to start the form of `/newspecial` with it.
 - Everything the bot sends a user by itself (the /start greeting, the auto-reply, stats answers,
   plugin messages) also shows in their ticket. Staff can reply to or `/delete` those copies too.
 - Messages starting with `//` are internal notes and never reach the user.

@@ -61,6 +61,23 @@ func (p *Plugin) stopWaiting(ctx context.Context, scope string, user int64) {
 	p.drop(ctx, awaitKey(scope, user))
 }
 
+// OpenForm implements plugin.FormHolder.
+func (p *Plugin) OpenForm(ctx context.Context, userID int64, staff bool) string {
+	scope := scopeUser
+	if staff {
+		scope = scopeStaff
+	}
+	switch {
+	case p.draft(ctx, scope, userID) != nil:
+		return "the form for a special"
+	case p.awaiting(ctx, scope, userID) == nil:
+		return ""
+	case staff:
+		return "the text for a special"
+	}
+	return "booking a name for a special"
+}
+
 // PublicCommands implements plugin.PublicCommander.
 func (p *Plugin) PublicCommands() []plugin.PublicCommand {
 	return []plugin.PublicCommand{
@@ -242,19 +259,19 @@ func (p *Plugin) send(ctx context.Context, user int64, text string, buttons ...p
 func (p *Plugin) offer(ctx context.Context, m *models.Message, text string) bool {
 	now := p.h.Now()
 	r := read(text, "", now)
-	template := r.labels >= 3
+	template, again := r.labels >= 3, plugin.Reprocessing(ctx)
 	p.mu.Lock()
 	last := offer{}
 	had := p.load(ctx, offerKey(m.From.ID), &last)
 	list, _ := listItems(text, false)
 	switch {
-	case had && last.Text != "" && list != nil && now.Sub(last.At) < listTime:
+	case had && last.Text != "" && list != nil && now.Sub(last.At) < listTime && !(template && again):
 		// the names, sent right after the template
 		last.Text += "\n" + text
 		_ = p.save(ctx, offerKey(m.From.ID), last)
 		p.mu.Unlock()
-		return false
-	case !template && (!reAbout.MatchString(text) || had && now.Sub(last.At) < offerTime):
+		return again // staff should hear that it was used
+	case !template && (!reAbout.MatchString(text) || had && now.Sub(last.At) < offerTime && !again):
 		p.mu.Unlock()
 		return false
 	}

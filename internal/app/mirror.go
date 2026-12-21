@@ -13,6 +13,16 @@ import (
 
 const mirrorLabel = "🤖 <i>The bot sent the user:</i>"
 
+// isMirror reports whether a text in a ticket is the copy of something the bot sent the user.
+func isMirror(text string) bool {
+	for _, start := range []string{"🤖 The bot sent the user:", "🤖 The user sent /", "🤖 Auto-reply sent to the user:"} {
+		if strings.HasPrefix(text, start) {
+			return true
+		}
+	}
+	return false
+}
+
 // mirrorNote is how a message the bot sent a user privately shows in their ticket.
 // label is HTML; text is HTML when isHTML is set.
 func mirrorNote(label, text string, isHTML bool, buttons []string) string {

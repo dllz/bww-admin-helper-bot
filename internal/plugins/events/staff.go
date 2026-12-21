@@ -104,10 +104,39 @@ func (p *Plugin) cmdNew(ctx context.Context, c *plugin.Call) {
 		p.h.Reply(ctx, c.Msg, "I can't tell who you are while you're anonymous. Turn that off for a moment, or ask someone else to do it.")
 		return
 	}
-	defer p.lock(c.Msg.From.ID)()
-	d := newDraft(scopeStaff, c.Msg)
-	d.addPremium(premiumEmojis(c.Msg, ""))
-	p.begin(ctx, d, c.Args)
+	p.newStaffForm(ctx, c.Msg, c.Args)
+}
+
+// newStaffForm starts a form for the sender of m, with what text says about the special.
+func (p *Plugin) newStaffForm(ctx context.Context, m *models.Message, text string) {
+	defer p.lock(m.From.ID)()
+	d := newDraft(scopeStaff, m)
+	d.addPremium(premiumEmojis(m, ""))
+	p.begin(ctx, d, text)
+}
+
+// ProcessStaff implements plugin.StaffProcessor: a colleague's message about a special starts the form.
+func (p *Plugin) ProcessStaff(ctx context.Context, m *models.Message) bool {
+	text := strings.TrimSpace(forms.Text(m))
+	if m.From == nil || text == "" {
+		return false
+	}
+	if strings.HasPrefix(text, "/") { // only the commands for this form, and those only start it
+		c := reCommand.FindStringSubmatch(text)
+		if c == nil {
+			return false
+		}
+		switch strings.ToLower(c[1]) {
+		case "newspecial", "special", "event":
+			text = c[2]
+		default:
+			return false
+		}
+	} else if len(read(text, "", p.h.Now()).found) == 0 && !reAbout.MatchString(text) {
+		return false
+	}
+	p.newStaffForm(ctx, m, text)
+	return true
 }
 
 func (p *Plugin) cmdList(ctx context.Context, c *plugin.Call) {

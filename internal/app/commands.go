@@ -53,6 +53,8 @@ var coreList = []commandInfo{
 		Keywords: "remove undo unsend erase del"},
 	{Name: "makeprivate", Desc: "Reply to your message: remove it for the user, keep it here as a note", Section: secTicket, Confirm: true,
 		Keywords: "hide internal undo unsend take back"},
+	{Name: "process", Desc: "Reply to an older message: check it again for a special, name, GIF or contest picture", Section: secAnywhere, Confirm: true,
+		Keywords: "reprocess retry rerun again old missed form request book"},
 	{Name: "banned", Desc: "List banned users", Section: secAnywhere, Keywords: "bans blocked"},
 	{Name: "tickets", Desc: "Ticket counts", Section: secAnywhere, Keywords: "open total number many"},
 	{Name: "ping", Desc: "Check the bot is running", Section: secAnywhere, Keywords: "alive online status uptime working"},

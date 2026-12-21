@@ -86,6 +86,31 @@ type GroupHandler interface {
 	HandleGroup(ctx context.Context, m *models.Message) bool
 }
 
+// FormHolder is implemented by plugins that ask people questions and take their next message as the answer.
+type FormHolder interface {
+	// OpenForm says what someone is filling in, like "the form for a special", or "" if nothing.
+	// staff is for forms in the staff groups, otherwise it's about their private chat.
+	OpenForm(ctx context.Context, userID int64, staff bool) string
+}
+
+// StaffProcessor is implemented by plugins that can start something with an ordinary staff message, which
+// someone points out with /process. m has that message's content, and the sender and place of /process.
+// Return true if the plugin used it.
+type StaffProcessor interface {
+	ProcessStaff(ctx context.Context, m *models.Message) bool
+}
+
+type reprocessing struct{}
+
+// WithReprocessing marks that the message being handled is an old one, which staff run again with /process.
+func WithReprocessing(ctx context.Context) context.Context {
+	return context.WithValue(ctx, reprocessing{}, true)
+}
+
+// Reprocessing reports whether staff asked for this message to be handled. Plugins then don't stay silent
+// because the player was asked something similar before.
+func Reprocessing(ctx context.Context) bool { return ctx.Value(reprocessing{}) != nil }
+
 // PublicCommand is a command for players, listed in the "/" menu of their private chat with the bot.
 // The plugin answers it there in HandlePrivate.
 type PublicCommand struct {
