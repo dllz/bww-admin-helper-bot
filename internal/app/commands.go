@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"html"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ type commandInfo struct {
 	// Confirm: picking it in the inline search posts what it does instead of running it at once,
 	// because it needs arguments or isn't something to do by accident.
 	Confirm bool
-	help    string // plugins write their own /help line (HTML)
+	// supportOnly: it only works in the support group. Ticket commands are too, without this.
+	supportOnly bool
+	help        string // plugins write their own /help line (HTML)
 }
 
 const (
@@ -59,7 +62,7 @@ var coreList = []commandInfo{
 	{Name: "tickets", Desc: "Ticket counts", Section: secAnywhere, Keywords: "open total number many"},
 	{Name: "ping", Desc: "Check the bot is running", Section: secAnywhere, Keywords: "alive online status uptime working"},
 	{Name: "settings", Desc: "Show settings", Section: secSettings, Keywords: "config options"},
-	{Name: "setadminchat", Args: "[group]", Desc: "Pick another staff group where commands work", Section: secSettings,
+	{Name: "setadminchat", supportOnly: true, Args: "[group]", Desc: "Pick another staff group where commands work", Section: secSettings,
 		Keywords: "add trust configure other team chat"},
 	{Name: "setgroup", Args: "[group]", Desc: "Pick your Werewolf group (top players, stats)", Section: secSettings,
 		Keywords: "assign change configure"},
@@ -67,9 +70,9 @@ var coreList = []commandInfo{
 		Keywords: "welcome hello change configure"},
 	{Name: "setautoreply", Args: "<text> | off", Desc: "Set the reply sent when a new ticket opens", Section: secSettings, Confirm: true,
 		Keywords: "automatic answer change configure"},
-	{Name: "scan", Desc: "Look for old (Livegram) ticket topics again", Section: secSettings, Confirm: true,
+	{Name: "scan", supportOnly: true, Desc: "Look for old (Livegram) ticket topics again", Section: secSettings, Confirm: true,
 		Keywords: "import migrate search"},
-	{Name: "cleanupnotes", Desc: "Remove the notes an earlier scan left in old topics", Section: secSettings, Confirm: true,
+	{Name: "cleanupnotes", supportOnly: true, Desc: "Remove the notes an earlier scan left in old topics", Section: secSettings, Confirm: true,
 		Keywords: "delete clean livegram"},
 }
 
@@ -117,7 +120,7 @@ func (a *App) commandList() []commandInfo {
 	for _, p := range a.plugins {
 		for _, c := range p.Commands() {
 			ci := commandInfo{Name: strings.ToLower(c.Name), Desc: c.Description, Keywords: c.Keywords,
-				Confirm: c.Confirm, help: c.Help}
+				Confirm: c.Confirm, supportOnly: c.SupportOnly, help: c.Help}
 			if c.Help != "" {
 				ci.Section = secPlugins
 			}
@@ -138,8 +141,16 @@ func botCommands(list []commandInfo) []models.BotCommand {
 	return out
 }
 
-// StaffBotCommands is the "/" menu of the support group and the other staff groups.
+// StaffBotCommands is the "/" menu of the support group.
 func (a *App) StaffBotCommands() []models.BotCommand { return botCommands(a.commandList()) }
+
+// AdminChatBotCommands is the "/" menu of the other staff groups: what works outside the support group.
+func (a *App) AdminChatBotCommands() []models.BotCommand {
+	return botCommands(slices.DeleteFunc(a.commandList(), func(c commandInfo) bool {
+		needsTicket := c.Section == secTicket && c.Name != "ban" && c.Name != "unban" // those take an ID
+		return needsTicket || c.supportOnly
+	}))
+}
 
 // PublicBotCommands is the "/" menu in players' groups, or in their private chat with the bot.
 func (a *App) PublicBotCommands(private bool) []models.BotCommand {

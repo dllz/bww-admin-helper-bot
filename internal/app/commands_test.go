@@ -135,3 +135,20 @@ func TestInlineSearch(t *testing.T) {
 		t.Fatalf("picked command: %q", e.tg.lastSend())
 	}
 }
+
+func TestAdminChatMenu(t *testing.T) {
+	e := newEnv(t, true)
+	have := map[string]bool{}
+	for _, c := range e.app.AdminChatBotCommands() {
+		have[c.Command] = true
+	}
+	for name, want := range map[string]bool{"help": true, "ban": true, "process": true, "setgroup": true, "live": true,
+		"close": false, "info": false, "link": false, "delete": false, "scan": false, "cleanupnotes": false, "setadminchat": false} {
+		if have[name] != want {
+			t.Errorf("/%s listed: %v", name, have[name])
+		}
+	}
+	if len(e.app.StaffBotCommands()) != len(coreList)+len(statsList) {
+		t.Error("the support group lists everything")
+	}
+}

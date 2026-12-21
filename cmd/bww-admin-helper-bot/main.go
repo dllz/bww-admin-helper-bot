@@ -109,6 +109,7 @@ func run() error {
 	a.StartTopicScan(ctx)
 	a.RunPlugins(ctx)
 	setCommands(ctx, b, cfg, a, log)
+	a.AnnounceChanges(ctx)
 
 	headerNames := make([]string, 0, len(cfg.BWWHeaders))
 	for name := range cfg.BWWHeaders {
@@ -223,6 +224,7 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App,
 	}
 	menus := []menu{
 		{"public", a.PublicBotCommands(false), &models.BotCommandScopeDefault{}},
+		{"groups", a.PublicBotCommands(false), &models.BotCommandScopeAllGroupChats{}},
 		{"private", a.PublicBotCommands(true), &models.BotCommandScopeAllPrivateChats{}},
 		{"staff", a.StaffBotCommands(), &models.BotCommandScopeChat{ChatID: cfg.SupportChatID}},
 	}
@@ -233,6 +235,10 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App,
 		if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu.commands, Scope: menu.scope}); err != nil {
 			log.Warn("set commands", "menu", menu.who, "err", err)
 		}
+	}
+	// A menu an earlier service set for group admins would hide the one for groups.
+	if _, err := b.DeleteMyCommands(ctx, &bot.DeleteMyCommandsParams{Scope: &models.BotCommandScopeAllChatAdministrators{}}); err != nil {
+		log.Warn("remove old commands", "err", err)
 	}
 }
 

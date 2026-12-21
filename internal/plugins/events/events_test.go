@@ -725,10 +725,10 @@ func TestPublicList(t *testing.T) {
 	x := setup(t)
 	x.approved(5, template, "no")
 	for _, c := range x.p.PublicCommands() {
-		if (c.InGroups != nil) != (c.Name == "specials") {
+		if (c.InGroups != nil) != (c.Name == "specials" || c.Name == "booked") {
 			t.Errorf("%s in groups: %v", c.Name, c.InGroups != nil)
 		}
-		if c.InGroups != nil {
+		if c.Name == "specials" {
 			m := groupMsg(5, 0, "/specials")
 			m.Chat.ID = -100555
 			c.InGroups(x.ctx, &plugin.Call{Msg: m})
@@ -739,6 +739,38 @@ func TestPublicList(t *testing.T) {
 	x.want(x.last(5).text, "Coming specials")
 	x.press(5, true, x.button(5, "Krissy"))
 	x.want(x.last(5).text, "Side notes")
+}
+
+func TestBookedNamesInGroup(t *testing.T) {
+	x := setup(t)
+	booked := func() string {
+		m := groupMsg(5, 0, "/booked")
+		m.Chat.ID = -100555
+		x.p.cmdBooked(x.ctx, &plugin.Call{Msg: m})
+		return x.last(-100555).text
+	}
+	x.want(booked(), "no special with names")
+	n := x.approved(5, template, "Krissy's ...")
+	x.want(booked(), "Nobody has booked")
+	s, err := x.p.update(x.ctx, n, func(s *Special) error {
+		_, err := s.book(7, "Bo <3", "apple")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, _ := s.start()
+	x.h.now = start.Add(5 * time.Minute) // the game has started
+	text := booked()
+	x.want(text, "Krissy 2k gamez special", "apple</b>: Bo &lt;3")
+	if !x.dm(5, "/booked") || x.last(5).text != text {
+		t.Fatal("must work in private too")
+	}
+	if strings.Contains(text, "tg://") {
+		t.Fatal("this pings the players")
+	}
+	x.h.now = start.Add(keepFor)
+	x.want(booked(), "no special with names")
 }
 
 // A second staff group: forms and buttons stay there, approval stays in the support group.

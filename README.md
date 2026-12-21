@@ -166,6 +166,8 @@ the small interface in `internal/plugin`.
   - Names: a special can have a pattern (`Krissy's ...`), a theme (`any movie villain`) or a list of names to choose from. If the names are vague and the side notes mention names too, Groq compares them and the preview warns if they don't match. From 7 days
     before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. An ordinary message like "I book Robin" works too, if the name is on the list. Names too close to
     a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
+  - `/booked` in the game group posts who booked which name, for when the game starts. It takes the special that is starting, or the
+    next one. Anyone in the group can use it, and it doesn't ping the players.
   - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
     buttons to cancel a special.
   - Setup: make the bot an admin of the channel with the right to post and edit messages, then pick it with `/setspecials` and run
@@ -193,6 +195,8 @@ bot asks for each field instead. `GROQ_MODEL` changes the model (default `openai
 - `/help` lists everything.
 
 **Settings** (anyone in the support group, stored in the database)
+- After an update with something new, the bot posts a short list in the admin chats, or in General if there are none. The list is in
+  `internal/app/changes.go`.
 - Chats are picked from buttons. Telegram has no list of the chats a bot is in, so the bot offers the ones it was added to or saw a
   message in while running. A link to any message in the chat works too; invite links don't, bots can't look those up.
 - `/setadminchat`: another staff group where commands work.

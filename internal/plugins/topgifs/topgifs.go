@@ -131,7 +131,7 @@ func (p *Plugin) Commands() []plugin.Command {
 			Help: "/topgifsnow [user id]: in a player's ticket or with an ID, invite just that top player; in General, the whole top 3"},
 		{Name: "settopgifs", Confirm: true, Keywords: "schedule time change configure", Description: "When top players are picked: /settopgifs <day> <hour UTC>", AdminOnly: true, Handle: p.cmdSchedule,
 			Help: "/settopgifs &lt;day&gt; &lt;hour UTC&gt;: when each week's top players are picked"},
-		{Name: "settopgifhere", Confirm: true, Keywords: "requests location move", Description: "Post GIF requests in this topic", AdminOnly: true, Handle: p.cmdHere,
+		{Name: "settopgifhere", Confirm: true, SupportOnly: true, Keywords: "requests location move", Description: "Post GIF requests in this topic", AdminOnly: true, Handle: p.cmdHere,
 			Help: "/settopgifhere: post GIF requests in this topic"},
 		{Name: "transfergif", Confirm: true, Keywords: "give move swap share", Description: "A top player gave their GIF to someone: /transfergif [from] [to]", AdminOnly: true, Handle: p.cmdTransfer,
 			Help: "/transfergif [from id] [to id]: a top player gave their GIF to someone else. In the new player's ticket, " +

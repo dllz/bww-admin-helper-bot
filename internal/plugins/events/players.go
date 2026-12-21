@@ -82,6 +82,7 @@ func (p *Plugin) OpenForm(ctx context.Context, userID int64, staff bool) string 
 func (p *Plugin) PublicCommands() []plugin.PublicCommand {
 	return []plugin.PublicCommand{
 		{Name: "specials", Description: "Coming specials", InGroups: p.cmdPublicList},
+		{Name: "booked", Description: "Who booked which name", InGroups: p.cmdBooked},
 		{Name: "special", Description: "Request a special"},
 		{Name: "names", Description: "Book a name for a special"},
 	}
@@ -222,6 +223,8 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 		p.showList(ctx, user)
 	case "names":
 		p.showNames(ctx, user)
+	case "booked":
+		p.cmdBooked(ctx, &plugin.Call{Msg: m})
 	case "cancel":
 		d := p.draft(ctx, scopeUser, user)
 		if d == nil && p.awaiting(ctx, scopeUser, user) == nil {
@@ -404,6 +407,40 @@ func (p *Plugin) cmdPublicList(ctx context.Context, c *plugin.Call) {
 	}
 	if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), p.listText(ss), buttons...); err != nil {
 		p.h.Log().Info("list in group", "err", err)
+	}
+}
+
+// cmdBooked answers /booked, in a group for when the game starts: the booked names of the special that
+// starts now, just started, or comes next. Players are written without a link, so nobody is pinged.
+func (p *Plugin) cmdBooked(ctx context.Context, c *plugin.Call) {
+	now := p.h.Now()
+	var s *Special
+	var nearest time.Duration
+	for _, o := range p.upcoming(ctx) {
+		t, _ := o.start()
+		if away := t.Sub(now).Abs(); o.hasNames() && (s == nil || away < nearest) {
+			s, nearest = o, away
+		}
+	}
+	var lines []string
+	switch {
+	case s == nil:
+		lines = []string{"There's no special with names to book right now."}
+	case len(s.Booked) == 0:
+		lines = []string{"Nobody has booked a name for " + title(s) + " yet."}
+	default:
+		lines = []string{"🎭 Names for " + title(s)}
+		for _, b := range s.Booked {
+			lines = append(lines, "• <b>"+esc(b.Name)+"</b>: "+esc(strings.TrimPrefix(b.Player, "@")))
+		}
+	}
+	for len(lines) > 0 { // a long list takes more than one message
+		k := min(len(lines), 40)
+		if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), strings.Join(lines[:k], "\n")); err != nil {
+			p.h.Log().Info("booked names in group", "err", err)
+			return
+		}
+		lines = lines[k:]
 	}
 }
 

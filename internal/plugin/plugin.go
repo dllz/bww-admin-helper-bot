@@ -36,6 +36,8 @@ type Command struct {
 	Keywords    string // other words people may search for, e.g. "cancel end"
 	AdminOnly   bool
 	Confirm     bool // picking it in the command search shows its Help instead of running it at once
+	// SupportOnly: it only works in the support group, so other staff groups don't list it.
+	SupportOnly bool
 	Handle      func(ctx context.Context, c *Call)
 }
 

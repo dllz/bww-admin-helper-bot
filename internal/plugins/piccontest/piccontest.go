@@ -141,7 +141,7 @@ func (p *Plugin) Commands() []plugin.Command {
 		{Name: "contestresults", Description: "Ranking of the picture contest",
 			Keywords: "photo image picture competition ratings score winner standings status",
 			Help:     "/contestresults: the picture contest's ranking so far", Handle: p.cmdResults},
-		{Name: "contestentries", Description: "Go through the pictures in the contest, one by one", AdminOnly: true, Confirm: true,
+		{Name: "contestentries", Description: "Go through the pictures in the contest, one by one", AdminOnly: true, Confirm: true, SupportOnly: true,
 			Keywords: "photo image picture competition valid review eliminate disqualify remove restore undo gallery",
 			Help: "/contestentries: go through the pictures that are in the contest, to rate or eliminate them. " +
 				"/contestentries out: the eliminated ones, to put them back", Handle: p.cmdEntries},

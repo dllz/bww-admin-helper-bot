@@ -288,9 +288,9 @@ func (a *App) chatsPressed(ctx context.Context, userID int64, msgID int, data st
 	return notice
 }
 
-// SetStaffMenu puts the staff commands in a group's "/" menu.
+// SetStaffMenu puts the staff commands in the "/" menu of another staff group.
 func (a *App) SetStaffMenu(ctx context.Context, chatID int64) {
-	p := &bot.SetMyCommandsParams{Commands: a.StaffBotCommands(), Scope: &models.BotCommandScopeChat{ChatID: chatID}}
+	p := &bot.SetMyCommandsParams{Commands: a.AdminChatBotCommands(), Scope: &models.BotCommandScopeChat{ChatID: chatID}}
 	if _, err := a.tg.SetMyCommands(ctx, p); err != nil {
 		a.log.Warn("set commands", "chat", chatID, "err", err)
 	}
