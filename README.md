@@ -130,6 +130,11 @@ the small interface in `internal/plugin`.
   - Entered pictures are checked for signs of AI and posted in the contest's topic with the result and buttons from 1 to 5.
     Everyone in the support group can rate each picture once, change it, or take it back by pressing the same number.
     If a check failed, a button repeats it. Sightengine is skipped when another check already says a picture is likely AI.
+  - **🚫 Eliminate** under a picture takes it out of the contest and removes it from the topic at once, so the topic only has valid
+    pictures. The player isn't told, unless they try to withdraw it, and it counts for their 3 pictures. `/contestentries out`
+    lists the eliminated ones, to put them back with their ratings.
+  - `/contestentries` goes through the valid pictures one by one, to rate or eliminate them, also after the contest is closed.
+    To remove posts older than 48 hours the bot must be allowed to delete messages; otherwise they're marked as eliminated.
   - `/checkalerts` sends you a private message when Sightengine's free checks for the day or month are used up, so you can decide
     to wait or pay. The contest goes on either way. `/checkalerts off` stops it.
   - `/contestresults` shows the ranking. `/stopcontest` closes the contest and posts the ranking in its topic.

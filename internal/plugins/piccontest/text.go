@@ -44,13 +44,17 @@ func caption(c *Contest, e *Entry) string {
 		b.WriteString("\n\n↩️ <b>Withdrawn by the player</b>")
 		return b.String()
 	}
+	if e.State == stateOut {
+		b.WriteString("\n\n🚫 <b>Eliminated</b> by " + html.EscapeString(e.OutBy))
+		return b.String()
+	}
 	b.WriteString("\n\n" + verdict(e.Checks))
 	for _, r := range e.Checks {
 		detail := r.Detail
 		if r.Err != "" {
 			detail = "⚠️ not checked: " + r.Err
 		}
-		b.WriteString("\n• " + r.Checker + ": " + html.EscapeString(truncate(detail, 140)))
+		b.WriteString("\n• " + r.Checker + ": " + html.EscapeString(truncate(detail, 100)))
 	}
 	if !e.Pic.AsFile {
 		b.WriteString("\n<i>Sent as a photo: Telegram removes AI labels from those.</i>")
@@ -96,8 +100,11 @@ func score(e *Entry) string {
 
 // buttons are the rating buttons, and one to repeat the AI check if part of it failed.
 func buttons(e *Entry) []plugin.Button {
-	if e.State == stateWithdrawn {
+	switch e.State {
+	case stateWithdrawn:
 		return nil
+	case stateOut:
+		return []plugin.Button{{Text: "↩️ Put back", Style: plugin.Green, Data: e.data("return")}}
 	}
 	var bs []plugin.Button
 	for i := 1; i <= 5; i++ {
@@ -106,7 +113,7 @@ func buttons(e *Entry) []plugin.Button {
 	if aicheck.Failed(e.Checks) {
 		bs = append(bs, plugin.Button{Text: "🔄 Check for AI again", Style: plugin.Blue, Data: e.data("recheck"), NewRow: true})
 	}
-	return bs
+	return append(bs, plugin.Button{Text: "🚫 Eliminate", Style: plugin.Red, Data: e.data("out"), NewRow: true})
 }
 
 func byNumber(es []*Entry) []*Entry {
@@ -151,7 +158,7 @@ func (p *Plugin) results(ctx context.Context, c *Contest) string {
 			b.WriteString(" 🟡 possibly AI")
 		}
 	}
-	return b.String()
+	return b.String() + p.outNote(ctx, c)
 }
 
 func postLink(c *Contest, e *Entry) string {

@@ -98,3 +98,20 @@ func TestPluginDownload(t *testing.T) {
 		t.Fatalf("got %q %v", b, err)
 	}
 }
+
+func TestReplaceAndDeletePictures(t *testing.T) {
+	e := newEnv(t, false)
+	h := &pluginHost{app: e.app, name: "x"}
+	ctx := context.Background()
+	for _, asFile := range []bool{false, true} {
+		if err := h.ReplacePicture(ctx, 5, plugin.Picture{FileID: "f", AsFile: asFile}, "<b>x</b>"); err != nil {
+			t.Fatal(err)
+		}
+		if _, doc := e.tg.media[len(e.tg.media)-1].Media.(*models.InputMediaDocument); doc != asFile {
+			t.Fatalf("as file %v: %+v", asFile, e.tg.media)
+		}
+	}
+	if err := h.DeletePost(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+}

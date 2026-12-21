@@ -58,6 +58,9 @@ type fakeHost struct {
 	downloadErr error
 	alerts      []sent
 	sendErr     error // from Send
+	deleted     []int
+	deleteErr   error
+	replaced    []sent
 	onDownload  func()
 }
 
@@ -85,6 +88,17 @@ func (h *fakeHost) PostPicture(_ context.Context, thread int, pic plugin.Picture
 }
 func (h *fakeHost) EditCaption(_ context.Context, id int, caption string, b ...plugin.Button) error {
 	h.captions = append(h.captions, sent{id: id, text: caption, buttons: b})
+	return nil
+}
+func (h *fakeHost) DeletePost(_ context.Context, id int) error {
+	if h.deleteErr != nil {
+		return h.deleteErr
+	}
+	h.deleted = append(h.deleted, id)
+	return nil
+}
+func (h *fakeHost) ReplacePicture(_ context.Context, id int, pic plugin.Picture, caption string, b ...plugin.Button) error {
+	h.replaced = append(h.replaced, sent{0, id, caption, b, pic})
 	return nil
 }
 func (h *fakeHost) Download(context.Context, string) ([]byte, error) {
@@ -198,7 +212,7 @@ func TestEntryIsCheckedPostedAndRated(t *testing.T) {
 		t.Fatalf("posted %d times, %d checks", len(h.pictures), checker.calls)
 	}
 	post := h.pictures[0]
-	if post.to != 501 || post.pic.FileID != "pic10" || len(post.buttons) != 5 ||
+	if post.to != 501 || post.pic.FileID != "pic10" || len(post.buttons) != 6 ||
 		!strings.Contains(post.text, "Likely AI") || !strings.Contains(post.text, "P1 &lt;x&gt;") || !strings.Contains(post.text, "Not rated yet") {
 		t.Fatalf("post: %+v", post)
 	}
@@ -207,7 +221,7 @@ func TestEntryIsCheckedPostedAndRated(t *testing.T) {
 	press(t, p, 8, post, "2")
 	press(t, p, 8, post, "4") // changes it
 	p.Process(ctx)
-	if c := last(h.captions); c.id != post.id || !strings.Contains(c.text, "<b>4.5</b> (2 ratings)") || len(c.buttons) != 5 {
+	if c := last(h.captions); c.id != post.id || !strings.Contains(c.text, "<b>4.5</b> (2 ratings)") || len(c.buttons) != 6 {
 		t.Fatalf("caption: %+v", c)
 	}
 	if got := press(t, p, 8, post, "4"); got != "Rating removed" {
@@ -283,8 +297,8 @@ func TestOneEntryPerPlayerAndWithdraw(t *testing.T) {
 	confirm := h.edits[0]
 	press(t, p, 1, confirm, "Withdraw")
 	p.Process(ctx)
-	if c := last(h.captions); !strings.Contains(c.text, "Withdrawn") || len(c.buttons) != 0 {
-		t.Fatalf("caption: %+v", c)
+	if len(h.deleted) != 1 || h.deleted[0] != h.pictures[0].id {
+		t.Fatalf("a withdrawn picture must leave the topic: %v", h.deleted)
 	}
 	if got := press(t, p, 7, h.pictures[0], "5"); !strings.Contains(got, "any more") {
 		t.Fatal(got)
@@ -320,7 +334,7 @@ func TestFailedChecksCanBeRepeated(t *testing.T) {
 	press(t, p, 7, post, "again")
 	p.Process(ctx)
 	p.Process(ctx)
-	if c := last(h.captions); !strings.Contains(c.text, "No signs of AI") || len(c.buttons) != 5 || checker.calls != 2 {
+	if c := last(h.captions); !strings.Contains(c.text, "No signs of AI") || len(c.buttons) != 6 || checker.calls != 2 {
 		t.Fatalf("caption: %+v", c)
 	}
 
@@ -460,8 +474,9 @@ func TestCaptionFitsTelegramsLimit(t *testing.T) {
 	long := strings.Repeat("x", 2000)
 	c := &Contest{Title: strings.Repeat("t", maxTitle)}
 	e := &Entry{From: models.User{ID: 1234567890, FirstName: long}, Caption: truncate(long, maxCaption),
-		Checks: []aicheck.Result{{Checker: "OpenAI", Detail: long}, {Checker: "Google", Err: long}, {Checker: "File", Detail: long}}}
-	if n := len([]rune(caption(c, e))); n > 1024 {
+		Checks: []aicheck.Result{{Checker: "OpenAI", Detail: long}, {Checker: "Google", Err: long}, {Checker: "Sightengine", Err: long}, {Checker: "File", Detail: long}}}
+	text, _ := view(c, []*Entry{e}, 0)
+	if n := len([]rune(text)); n > 1024 {
 		t.Fatalf("%d characters", n)
 	}
 }

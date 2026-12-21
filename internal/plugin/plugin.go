@@ -207,6 +207,11 @@ type Host interface {
 	PostPicture(ctx context.Context, threadID int, pic Picture, caption string, buttons ...Button) (int, error)
 	// EditCaption replaces the caption (HTML) and buttons of a picture from PostPicture.
 	EditCaption(ctx context.Context, messageID int, caption string, buttons ...Button) error
+	// ReplacePicture shows another picture in a message from PostPicture.
+	ReplacePicture(ctx context.Context, messageID int, pic Picture, caption string, buttons ...Button) error
+	// DeletePost removes a message of the bot from the support group. Telegram may refuse it for messages
+	// older than 48 hours when the bot isn't allowed to delete messages there.
+	DeletePost(ctx context.Context, messageID int) error
 	// Download fetches a file from Telegram, which allows bots at most 20 MB.
 	Download(ctx context.Context, fileID string) ([]byte, error)
 	// SendPrivate sends an HTML message to a user's private chat with the bot and returns its ID

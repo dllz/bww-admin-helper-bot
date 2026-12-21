@@ -59,6 +59,7 @@ const (
 	stateChecking  = "checking"  // entered; not yet in the review topic
 	stateIn        = "in"        // in the review topic
 	stateWithdrawn = "withdrawn" // taken back by the player
+	stateOut       = "out"       // eliminated by staff
 )
 
 // Entry is one picture.
@@ -79,12 +80,16 @@ type Entry struct {
 	Checks  []aicheck.Result
 	Votes   map[int64]int // staff user ID -> 1 to 5
 	Recheck bool          // staff asked for the AI check to be done again
-	Stale   bool          // the post's caption is out of date
+	Stale   bool          // the post is out of date
+	OutBy   string        `json:",omitempty"` // who eliminated it
 }
 
 func (e *Entry) key() string { return entryKey(e.Contest, e.N) }
 
 func (e *Entry) entered() bool { return e.State == stateChecking || e.State == stateIn }
+
+// gone reports whether it was in the contest and isn't any more.
+func (e *Entry) gone() bool { return e.State == stateWithdrawn || e.State == stateOut }
 
 func (e *Entry) data(action string) string { return fmt.Sprintf("%s:%d:%d", action, e.Contest, e.N) }
 
@@ -136,6 +141,10 @@ func (p *Plugin) Commands() []plugin.Command {
 		{Name: "contestresults", Description: "Ranking of the picture contest",
 			Keywords: "photo image picture competition ratings score winner standings status",
 			Help:     "/contestresults: the picture contest's ranking so far", Handle: p.cmdResults},
+		{Name: "contestentries", Description: "Go through the pictures in the contest, one by one", AdminOnly: true, Confirm: true,
+			Keywords: "photo image picture competition valid review eliminate disqualify remove restore undo gallery",
+			Help: "/contestentries: go through the pictures that are in the contest, to rate or eliminate them. " +
+				"/contestentries out: the eliminated ones, to put them back", Handle: p.cmdEntries},
 		{Name: "checkalerts", Description: "Get a private message when the free AI checks run out", AdminOnly: true, Confirm: true,
 			Keywords: "photo image picture contest notify alert quota limit sightengine tokens pay",
 			Help:     "/checkalerts: I message you in private when the free AI checks run out. /checkalerts off stops that", Handle: p.cmdAlerts},
@@ -570,12 +579,12 @@ func (p *Plugin) enteredBy(ctx context.Context, contest int, userID int64) bool 
 	return false
 }
 
-// enteredBefore counts the pictures a player entered in the contest, with those they took back. The caller
-// holds p.mu.
+// enteredBefore counts the pictures a player entered in the contest, with those that aren't in it any
+// more. The caller holds p.mu.
 func (p *Plugin) enteredBefore(ctx context.Context, contest int, userID int64) int {
 	n := 0
 	for _, e := range p.loadEntries(ctx, contest) {
-		if e.From.ID == userID && (e.entered() || e.State == stateWithdrawn) {
+		if e.From.ID == userID && (e.entered() || e.gone()) {
 			n++
 		}
 	}
@@ -686,6 +695,21 @@ func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string 
 		return p.rate(ctx, c, contest, key, f[3])
 	case c.InSupportGroup && f[0] == "recheck":
 		return p.recheck(ctx, contest, key)
+	case c.InSupportGroup && f[0] == "out":
+		return p.eliminate(ctx, c, contest, key)
+	case c.InSupportGroup && f[0] == "back":
+		notice := p.putBack(ctx, contest, key)
+		if now := p.contest(ctx); now != nil && now.ID == contest {
+			text, buttons := p.eliminated(ctx, now)
+			_ = p.h.Edit(ctx, c.ChatID, c.MessageID, text, buttons...)
+		}
+		return notice
+	case c.InSupportGroup && f[0] == "return": // under a post that couldn't be deleted
+		return p.putBack(ctx, contest, key)
+	case c.InSupportGroup && (f[0] == "view" || f[0] == "vout"):
+		return p.viewPressed(ctx, c, f[0], contest, n, "")
+	case c.InSupportGroup && f[0] == "vrate" && len(f) == 4:
+		return p.viewPressed(ctx, c, f[0], contest, n, f[3])
 	}
 	return ""
 }
@@ -739,13 +763,18 @@ func (p *Plugin) withdraw(ctx context.Context, cb *plugin.Callback, contest int,
 	if c == nil || c.ID != contest || !c.open(p.h.Now()) {
 		return "The contest is closed."
 	}
+	out := false
 	if p.update(ctx, key, func(e *Entry) bool {
 		if e.From.ID != cb.UserID || !e.entered() {
+			out = e.From.ID == cb.UserID && e.State == stateOut
 			return false
 		}
-		e.State, e.Stale = stateWithdrawn, e.PostID != 0
+		e.State, e.Recheck, e.Stale = stateWithdrawn, false, e.PostID != 0
 		return true
 	}) == nil {
+		if out {
+			return "The team took this picture out of the contest."
+		}
 		return "That picture isn't in the contest."
 	}
 	p.wakeUp()
@@ -822,7 +851,7 @@ func (p *Plugin) Process(ctx context.Context) {
 			p.toTicket(ctx, e.key(), e.Prompt)
 		}
 	}
-	p.refreshCaptions(ctx, c)
+	p.refreshPosts(ctx, c)
 	for _, e := range byNumber(p.entries(ctx, c.ID)) {
 		if e.State != stateChecking && !e.Recheck {
 			continue
@@ -842,7 +871,7 @@ func (p *Plugin) Process(ctx context.Context) {
 				return true
 			})
 		}
-		p.refreshCaptions(ctx, c) // ratings shouldn't have to wait for every check
+		p.refreshPosts(ctx, c) // ratings shouldn't have to wait for every check
 	}
 }
 
@@ -907,18 +936,10 @@ func (p *Plugin) newTopic(ctx context.Context, c *Contest) bool {
 	return false
 }
 
-func (p *Plugin) refreshCaptions(ctx context.Context, c *Contest) {
+func (p *Plugin) refreshPosts(ctx context.Context, c *Contest) {
 	for _, e := range p.entries(ctx, c.ID) {
-		if !e.Stale || e.PostID == 0 {
-			continue
-		}
-		// Cleared first, so a rating given during the edit marks it again.
-		e = p.update(ctx, e.key(), func(e *Entry) bool { e.Stale = false; return true })
-		if e == nil {
-			continue
-		}
-		if err := p.h.EditCaption(ctx, e.PostID, caption(c, e), buttons(e)...); err != nil {
-			p.h.Log().Warn("update entry", "entry", e.No, "err", err)
+		if e.Stale && e.PostID != 0 {
+			p.refreshPost(ctx, c, e.key())
 		}
 	}
 }

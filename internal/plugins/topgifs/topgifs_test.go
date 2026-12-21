@@ -151,8 +151,12 @@ func (h *fakeHost) PostPicture(context.Context, int, plugin.Picture, string, ...
 	return 0, nil
 }
 func (h *fakeHost) EditCaption(context.Context, int, string, ...plugin.Button) error { return nil }
-func (h *fakeHost) Download(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (h *fakeHost) BotUsername() string                                              { return "bwwhelperbot" }
+func (h *fakeHost) DeletePost(context.Context, int) error                            { return nil }
+func (h *fakeHost) ReplacePicture(context.Context, int, plugin.Picture, string, ...plugin.Button) error {
+	return nil
+}
+func (h *fakeHost) Download(context.Context, string) ([]byte, error) { return nil, nil }
+func (h *fakeHost) BotUsername() string                              { return "bwwhelperbot" }
 func (h *fakeHost) UserByUsername(_ context.Context, u string) (*plugin.Ticket, error) {
 	if strings.EqualFold(u, "newbie") {
 		return &plugin.Ticket{UserID: 5, ThreadID: 205, Name: "Newbie"}, nil

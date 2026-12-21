@@ -110,10 +110,14 @@ func (h *fakeHost) PostPicture(context.Context, int, plugin.Picture, string, ...
 	return 0, nil
 }
 func (h *fakeHost) EditCaption(context.Context, int, string, ...plugin.Button) error { return nil }
-func (h *fakeHost) Download(context.Context, string) ([]byte, error)                 { return nil, nil }
-func (h *fakeHost) BotUsername() string                                              { return "testbot" }
-func (h *fakeHost) UserByUsername(context.Context, string) (*plugin.Ticket, error)   { return nil, nil }
-func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error)      { return nil, nil }
+func (h *fakeHost) DeletePost(context.Context, int) error                            { return nil }
+func (h *fakeHost) ReplacePicture(context.Context, int, plugin.Picture, string, ...plugin.Button) error {
+	return nil
+}
+func (h *fakeHost) Download(context.Context, string) ([]byte, error)               { return nil, nil }
+func (h *fakeHost) BotUsername() string                                            { return "testbot" }
+func (h *fakeHost) UserByUsername(context.Context, string) (*plugin.Ticket, error) { return nil, nil }
+func (h *fakeHost) TicketByThread(context.Context, int) (*plugin.Ticket, error)    { return nil, nil }
 func (h *fakeHost) SendPrivate(context.Context, int64, string, ...plugin.Button) (int, error) {
 	return 0, nil
 }

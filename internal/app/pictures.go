@@ -70,6 +70,32 @@ func (h *pluginHost) EditCaption(ctx context.Context, messageID int, caption str
 	return err
 }
 
+func (h *pluginHost) ReplacePicture(ctx context.Context, messageID int, pic plugin.Picture, caption string, buttons ...plugin.Button) error {
+	var media models.InputMedia = &models.InputMediaPhoto{Media: pic.FileID, Caption: caption, ParseMode: models.ParseModeHTML}
+	if pic.AsFile {
+		media = &models.InputMediaDocument{Media: pic.FileID, Caption: caption, ParseMode: models.ParseModeHTML}
+	}
+	_, err := withRetry(ctx, func() (*models.Message, error) {
+		return h.app.tg.EditMessageMedia(ctx, &bot.EditMessageMediaParams{
+			ChatID: h.app.cfg.SupportChatID, MessageID: messageID, Media: media, ReplyMarkup: h.markup(buttons),
+		})
+	})
+	if notModified(err) {
+		return nil
+	}
+	return err
+}
+
+func (h *pluginHost) DeletePost(ctx context.Context, messageID int) error {
+	_, err := withRetry(ctx, func() (bool, error) {
+		return h.app.tg.DeleteMessage(ctx, &bot.DeleteMessageParams{ChatID: h.app.cfg.SupportChatID, MessageID: messageID})
+	})
+	if errContains(err, "message to delete not found") { // someone was faster
+		return nil
+	}
+	return err
+}
+
 func (h *pluginHost) Download(ctx context.Context, fileID string) ([]byte, error) {
 	f, err := withRetry(ctx, func() (*models.File, error) {
 		return h.app.tg.GetFile(ctx, &bot.GetFileParams{FileID: fileID})
