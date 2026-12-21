@@ -26,32 +26,35 @@ func readerTime(t time.Time, format string) string {
 // post is the special as players see it (HTML). booking is a line about booking names, or "".
 func (d *Details) post(booking string, withList bool) string {
 	var b strings.Builder
-	line := func(label, value string) {
-		if value != "" {
-			b.WriteString(label + " : " + esc(value) + "\n")
+	line := func(field, label, value string) {
+		if value == "" {
+			return
 		}
+		if tail := d.Tails[field]; tail != "" {
+			value += " " + tail
+		}
+		b.WriteString(esc(d.icon(field)) + label + " : " + esc(value) + "\n")
 	}
-	b.WriteString("Title: " + esc(d.Title) + "\n")
-	line("📅 Date", niceDate(d.Date))
-	line("🕙 Time", strings.TrimSpace(niceClock(d.Clock)+" "+d.Zone))
+	b.WriteString(esc(d.icon(fTitle)) + "Title: " + esc(d.Title) + "\n")
+	line(fDate, "Date", niceDate(d.Date))
+	line(fTime, "Time", strings.TrimSpace(niceClock(d.Clock)+" "+d.Zone))
 	if t, ok := d.start(); ok {
 		b.WriteString("🌍 Your time : " + readerTime(t, "wDT") + "\n⏳ Starts : " + readerTime(t, "r") + "\n")
 	}
-	line("🎮 Mode", d.Mode)
-	line("🧸 Language", d.Language)
-	line("🚫 Disabled roles", d.Disabled)
-	line("Where", d.Where)
+	line(fMode, "Mode", d.Mode)
+	line(fLanguage, "Language", d.Language)
+	line(fDisabled, "Disabled roles", d.Disabled)
+	line(fWhere, "Where", d.Where)
 	if d.Notes != "" {
-		b.WriteString("\n📝 Side notes : " + esc(d.Notes) + "\n")
+		b.WriteString("\n")
+		line(fNotes, "Side notes", d.Notes)
 	}
 	if d.hasNames() {
 		b.WriteString("\n")
 	}
-	if d.Names != "" {
-		line("🎭 Names", d.Names)
-	}
-	if len(d.List) > 0 && withList {
-		b.WriteString("🎭 Names : " + esc(d.listed()) + "\n")
+	line(fNames, "Names", d.Names)
+	if withList {
+		line(fNames, "Names", d.listed())
 	}
 	if d.hasNames() && booking != "" {
 		b.WriteString(booking + "\n")

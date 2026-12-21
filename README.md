@@ -144,6 +144,7 @@ the small interface in `internal/plugin`.
     mode, language, disabled roles, where, side notes and names, and shows a preview before sending.
   - Every request, also from staff, is posted in the specials topic and needs **✅ Approve** there. **📝 Add text** puts your
     own text above the channel post. `/editspecial <number> <field> <value>` changes a special, also after it's posted.
+    The post keeps the emojis of the request; `/editspecial <number> emojis` with a message pasted below it takes over those of that message.
   - An approved special is posted in the channel 7 days before it starts, or straight away if it's sooner. The post shows the time in
     the reader's own time zone with a countdown, and is updated when the special is changed or cancelled.
   - Whenever the coming specials change, the bot posts a ready `/extra #special` text with all of them in the specials topic. Copy it to

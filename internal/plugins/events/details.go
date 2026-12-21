@@ -43,6 +43,9 @@ type Details struct {
 	Names    string   `json:"names,omitempty"` // "Krissy's …" (… is the player's part) or a theme; "" if names stay
 	List     []string `json:"list,omitempty"`  // names to choose from
 	Text     string   `json:"text,omitempty"`  // staff's own text above the channel post
+
+	Icons map[string]string `json:"icons,omitempty"` // field -> the sender's emojis before its label
+	Tails map[string]string `json:"tails,omitempty"` // the same, after the date and time
 }
 
 // start is when the special begins; ok is false while the date, time or zone is missing.
@@ -112,6 +115,9 @@ var reNo = regexp.MustCompile(`(?i)^\W*(no|none|nope|nothing|nah|n/?a|skip|off|n
 // set fills in a field from what someone typed. The error is a hint for them (HTML).
 func (d *Details) set(field, value string, now time.Time) error {
 	value = strings.TrimSpace(value)
+	if field == fEmojis {
+		return d.setEmojis(value)
+	}
 	if !required[field] && field != fWhen && (reNo.MatchString(value) || value == "" || value == "-") {
 		d.clear(field)
 		return nil

@@ -237,6 +237,7 @@ func (d *draft) vagueNames(found map[string]string) bool {
 
 // answer handles a message for the form.
 func (p *Plugin) answer(ctx context.Context, d *draft, text string) {
+	d.keepEmojis(text)
 	found := p.understand(ctx, d, text)
 	var got, problems []string
 	for _, f := range append(d.steps(), fWhen) {

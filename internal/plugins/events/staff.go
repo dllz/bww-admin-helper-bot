@@ -26,7 +26,7 @@ func (p *Plugin) Commands() []plugin.Command {
 		{Name: "editspecial", Description: "Change a special", AdminOnly: true, Confirm: true,
 			Keywords: words + "fix update edit date time names text announcement",
 			Help: "/editspecial &lt;number&gt; &lt;field&gt; &lt;value&gt;: change a special, also after it's posted, e.g. " +
-				"/editspecial 3 time 6pm GMT. Fields: title, date, time, mode, language, disabled, where, notes, names, text (yours, above the channel post)", Handle: p.cmdEdit},
+				"/editspecial 3 time 6pm GMT. Fields: title, date, time, mode, language, disabled, where, notes, names, text (yours, above the channel post). /editspecial 3 emojis, with a message pasted below it, takes over its emojis", Handle: p.cmdEdit},
 		{Name: "specialtext", Description: "The /extra #special text with all coming specials",
 			Keywords: words + "extra enforcer copy message",
 			Help:     "/specialtext: the /extra #special text with all coming specials, to copy to the group", Handle: p.cmdText},
@@ -157,6 +157,9 @@ func (p *Plugin) cmdEdit(ctx context.Context, c *plugin.Call) {
 		word, value = rest[:i], strings.TrimSpace(rest[i+1:])
 	}
 	field, known := forms.Match(labels, word)
+	if w := strings.ToLower(strings.TrimRight(word, ":=")); w == fEmojis || w == "emoji" {
+		field, known = fEmojis, true
+	}
 	if !known { // "side notes ..." and "disabled roles ..." are two words
 		if f, v, ok := label(rest, true); ok {
 			field, value, known = f, v, true
@@ -165,7 +168,8 @@ func (p *Plugin) cmdEdit(ctx context.Context, c *plugin.Call) {
 	value = strings.TrimLeft(value, ":= ")
 	if !ok || !known || value == "" {
 		p.h.Reply(ctx, c.Msg, "Usage: /editspecial &lt;number&gt; &lt;field&gt; &lt;value&gt;, e.g. <code>/editspecial 3 time 6pm GMT</code>.\n"+
-			"Fields: title, date, time, mode, language, disabled, where, notes, names, text. Use <code>none</code> to empty one.")
+			"Fields: title, date, time, mode, language, disabled, where, notes, names, text. Use <code>none</code> to empty one.\n"+
+			"To use the emojis of a message: <code>/editspecial 3 emojis</code> with that message pasted below it.")
 		return
 	}
 	s, err := p.change(ctx, n, field, value)
