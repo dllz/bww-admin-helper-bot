@@ -208,9 +208,13 @@ func (p *Plugin) cmdCheck(ctx context.Context, c *plugin.Call) {
 	}
 	_, existed, _ := p.h.Data().Get(ctx, key(userID))
 	now := p.h.Now()
+	thread := c.Msg.MessageThreadID
+	if c.Elsewhere() {
+		thread = 0 // reports go to the support group
+	}
 	check := &Check{
 		UserID: userID, Name: who, Target: games, Weeks: weeks, Started: now, NextDue: now.Add(week),
-		LastTotal: total, ThreadID: c.Msg.MessageThreadID, CreatedBy: senderID(c),
+		LastTotal: total, ThreadID: thread, CreatedBy: senderID(c),
 	}
 	if err := p.save(ctx, check); err != nil {
 		p.h.Log().Error("save check", "err", err)

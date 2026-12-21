@@ -35,8 +35,8 @@ func TestSettingsCommands(t *testing.T) {
 		t.Fatal("off should reset")
 	}
 	e.handle(inGeneral(7, "/setgroup nope"))
-	if !strings.Contains(e.tg.lastSend(), "Usage") {
-		t.Fatalf("bad id: %q", e.tg.lastSend())
+	if !strings.Contains(e.tg.lastSend(), "can't find a group") {
+		t.Fatalf("bad name: %q", e.tg.lastSend())
 	}
 }
 

@@ -362,6 +362,9 @@ func (p *Plugin) cmdStart(ctx context.Context, c *plugin.Call) {
 	}
 	old := p.contest(ctx)
 	next.Title = title
+	if c.Elsewhere() {
+		next.ChatID = c.SupportChat // where the contest's topic is
+	}
 	if old != nil {
 		if !old.Closed {
 			p.h.Reply(ctx, c.Msg, "The contest <b>"+html.EscapeString(old.Title)+"</b> is still running. Close it with /stopcontest first.")
@@ -585,7 +588,7 @@ func (p *Plugin) ask(ctx context.Context, contest int, m *models.Message, pic pl
 		text += "\n💡 Sent as a <b>file</b>, it keeps its full quality and the AI check works best."
 	}
 	prompt, err := p.h.ReplyPrivate(ctx, m, text,
-		plugin.Button{Text: "✅ Enter it", Data: e.data("enter")}, plugin.Button{Text: "✖️ No, it's for the team", Data: e.data("no")})
+		plugin.Button{Text: "✅ Enter it", Style: plugin.Green, Data: e.data("enter")}, plugin.Button{Text: "✖️ No, it's for the team", Data: e.data("no")})
 	if err != nil {
 		p.h.Log().Warn("ask about picture", "err", err)
 		p.drop(ctx, e.key())
@@ -672,7 +675,7 @@ func (p *Plugin) enter(ctx context.Context, cb *plugin.Callback, contest int, ke
 	p.wakeUp()
 	_ = p.h.Edit(ctx, cb.ChatID, cb.MessageID, fmt.Sprintf("✅ Your picture is in the contest as <b>#%d</b>. Good luck!\n"+
 		"Want to enter a different one? Withdraw this one first, then send the new one.", e.No),
-		plugin.Button{Text: "↩️ Withdraw", Data: e.data("withdraw")})
+		plugin.Button{Text: "↩️ Withdraw", Style: plugin.Red, Data: e.data("withdraw")})
 	return "You're in!"
 }
 

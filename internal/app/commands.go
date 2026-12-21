@@ -57,7 +57,9 @@ var coreList = []commandInfo{
 	{Name: "tickets", Desc: "Ticket counts", Section: secAnywhere, Keywords: "open total number many"},
 	{Name: "ping", Desc: "Check the bot is running", Section: secAnywhere, Keywords: "alive online status uptime working"},
 	{Name: "settings", Desc: "Show settings", Section: secSettings, Keywords: "config options"},
-	{Name: "setgroup", Args: "<id>", Desc: "Set your Werewolf group (top players, stats)", Section: secSettings, Confirm: true,
+	{Name: "setadminchat", Args: "[group]", Desc: "Pick another staff group where commands work", Section: secSettings,
+		Keywords: "add trust configure other team chat"},
+	{Name: "setgroup", Args: "[group]", Desc: "Pick your Werewolf group (top players, stats)", Section: secSettings,
 		Keywords: "assign change configure"},
 	{Name: "setgreeting", Args: "<text>", Desc: "Set the /start message", Section: secSettings, Confirm: true,
 		Keywords: "welcome hello change configure"},
@@ -134,7 +136,7 @@ func botCommands(list []commandInfo) []models.BotCommand {
 	return out
 }
 
-// StaffBotCommands is the support group's "/" menu.
+// StaffBotCommands is the "/" menu of the support group and the other staff groups.
 func (a *App) StaffBotCommands() []models.BotCommand { return botCommands(a.commandList()) }
 
 // PublicBotCommands is the "/" menu in players' groups, or in their private chat with the bot.
@@ -213,7 +215,7 @@ func (a *App) findCommand(ctx context.Context, m *models.Message, query string) 
 const staffCacheTime = 5 * time.Minute
 
 // onInline answers "@bot words" with matching commands. Anyone on Telegram can send inline
-// queries, so only members of the support group get results.
+// queries, so only members of the staff groups get results.
 func (a *App) onInline(ctx context.Context, q *models.InlineQuery) {
 	results := []models.InlineQueryResult{}
 	if q.From != nil && a.isSupportMember(ctx, q.From.ID) {
@@ -244,13 +246,13 @@ func (a *App) inlineResult(c commandInfo) models.InlineQueryResult {
 	return &models.InlineQueryResultArticle{ID: c.Name, Title: title, Description: desc, InputMessageContent: content}
 }
 
-// isSupportMember reports whether the user is in the support group. A yes is remembered for a few
+// isSupportMember reports whether the user is in the support group or another staff group. A yes is remembered for a few
 // minutes, since there's a query for nearly every key press.
 func (a *App) isSupportMember(ctx context.Context, userID int64) bool {
 	if until, ok := a.members.Load(userID); ok && a.now().Before(until.(time.Time)) {
 		return true
 	}
-	in, err := a.inSupportGroup(ctx, userID)
+	in, err := a.inStaffGroup(ctx, userID)
 	if err != nil {
 		a.log.Info("support member check", "err", err)
 	}

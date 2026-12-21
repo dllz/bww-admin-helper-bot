@@ -63,6 +63,9 @@ type fakeHost struct {
 func (h *fakeHost) Send(_ context.Context, chat int64, thread int, text string, b ...plugin.Button) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if chat == -1009 { // the support group
+		chat = 0
+	}
 	if chat == channel && h.channelErr != nil {
 		return 0, h.channelErr
 	}
@@ -92,8 +95,11 @@ func (h *fakeHost) CreateTopic(context.Context, string) (int, error) {
 	h.topics++
 	return 500 + h.topics, nil
 }
+func (h *fakeHost) Channels(context.Context) []plugin.Chat {
+	return []plugin.Chat{{ID: channel, Title: "Origin"}}
+}
 func (h *fakeHost) Channel(_ context.Context, ref string) (int64, string, error) {
-	if ref != "@origin" {
+	if ref != "@origin" && ref != fmt.Sprint(channel) {
 		return 0, "", errors.New("I can't find that channel")
 	}
 	return channel, "Origin Channel", nil
@@ -172,8 +178,15 @@ func (x *test) staff(cmd, args string) {
 }
 
 func (x *test) press(user int64, private bool, data string) string {
-	return x.p.HandleCallback(x.ctx, &plugin.Callback{Data: data, UserID: user, UserName: "Roman", ChatID: user, MessageID: 5,
+	return x.p.HandleCallback(x.ctx, &plugin.Callback{Data: data, UserID: user, UserName: "Roman", ChatID: chatOf(user, private), MessageID: 5,
 		Private: private, InSupportGroup: !private})
+}
+
+func chatOf(user int64, private bool) int64 {
+	if private {
+		return user
+	}
+	return -1009
 }
 
 // button finds a button on the last message to a chat.
@@ -242,7 +255,7 @@ func TestTemplateToChannel(t *testing.T) {
 		t.Fatal("the template should be offered, and still reach the ticket")
 	}
 	x.press(5, true, x.button(5, "Yes, request"))
-	x.want(x.last(5).text, "change their name")
+	x.want(x.last(5).text, "Which names can players book?")
 	x.press(5, true, x.button(5, "Krissy’s …"))
 	x.want(x.last(5).text, "This is what I have", "Krissy 2k gamez special", "📅 Date : 24th November 2026", "🕙 Time : 12pm GMT 0",
 		"thief, tanner", "Side notes : change name", "🎭 Names : Krissy’s …")
@@ -413,7 +426,7 @@ func TestOneByOneWithMessyAnswers(t *testing.T) {
 	x.press(5, true, x.button(5, "@bworigin"))
 	x.press(5, true, x.button(5, "Skip"))
 	step("yes", "Which names?")
-	x.press(5, true, x.button(5, "No, names stay"))
+	x.press(5, true, x.button(5, "No names to book"))
 	x.want(x.last(5).text, "Friday night madness", "6pm GMT+1", "🎮 Mode : mighty", "No names to book")
 	if strings.Contains(x.last(5).text, "Disabled roles") {
 		t.Fatal("empty line shown")
@@ -514,7 +527,7 @@ func TestReadsPerFormAreLimited(t *testing.T) {
 func TestStaffFormInGeneral(t *testing.T) {
 	x := setup(t)
 	x.staff("newspecial", template)
-	x.want(x.last(0).text, "change their name")
+	x.want(x.last(0).text, "Which names can players book?")
 	if x.general(98, "good morning") {
 		t.Fatal("someone else's message was taken")
 	}
@@ -719,6 +732,41 @@ func TestPublicList(t *testing.T) {
 	x.want(x.last(5).text, "Side notes")
 }
 
+// A second staff group: forms and buttons stay there, approval stays in the support group.
+func TestOtherStaffGroup(t *testing.T) {
+	x := setup(t)
+	const other = int64(-1005)
+	in := func(text string) *models.Message { m := groupMsg(99, 0, text); m.Chat.ID = other; return m }
+	run := func(cmd, args string) {
+		t.Helper()
+		for _, c := range x.p.Commands() {
+			if c.Name == cmd {
+				c.Handle(x.ctx, &plugin.Call{Msg: in(""), Args: args, SupportChat: -1009})
+			}
+		}
+	}
+	run("newspecial", "")
+	x.want(x.last(other).text, "Mod")
+	if x.general(99, "a title") {
+		t.Fatal("a message in the support group answered the other group's form")
+	}
+	if !x.p.HandleGroup(x.ctx, in("Snow special")) {
+		t.Fatal("the answer wasn't read")
+	}
+	if d := x.p.draft(x.ctx, scopeStaff, 99); d == nil || d.Title != "Snow special" {
+		t.Fatalf("draft: %+v", d)
+	}
+	if len(x.to(0)) != 0 {
+		t.Fatalf("sent to the support group: %+v", x.to(0))
+	}
+	n := x.approved(5, template, "skip")
+	run("specials", "")
+	x.p.HandleCallback(x.ctx, &plugin.Callback{Data: fmt.Sprintf("cancel:%d", n), UserID: 99, UserName: "Mod", ChatID: other, InSupportGroup: true, Elsewhere: true})
+	x.want(x.last(other).text, "can't be undone")
+	run("setspecials", "here")
+	x.want(x.h.replies[len(x.h.replies)-1], "group with the tickets")
+}
+
 func TestStart(t *testing.T) {
 	x := setup(t)
 	n := x.approved(5, template, "skip")
@@ -734,4 +782,110 @@ func TestStart(t *testing.T) {
 	if _, _, ok := x.p.Start(x.ctx, 77); ok {
 		t.Fatal("doesn't exist")
 	}
+}
+
+func TestListIsMissing(t *testing.T) {
+	x := setup(t)
+	x.dm(5, "/special "+template)
+	x.dm(5, "Change your name to the Christmas themed characters from below list")
+	if d := x.p.draft(x.ctx, scopeUser, 5); d == nil || d.hasNames() || d.Asked != fNames {
+		t.Fatalf("taken as a theme: %+v", d)
+	}
+	x.want(x.last(5).text, "one per line")
+	x.dm(5, "Santa\nRudolph\nFrosty the Snowman")
+	if d := x.p.draft(x.ctx, scopeUser, 5); d == nil || len(d.List) != 3 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+const belowList = `🎄Christmas Special 🎄
+Date : 25th December
+Time : 10 PM IST
+Mode : Mighty
+Language : Regular
+Disabled roles : Tanner
+Where : @bworigin
+
+❄️Side notes : Change your name to the Christmas themed characters from below list.`
+
+func TestNamesQuestionShowsTheNotes(t *testing.T) {
+	x := setup(t)
+	x.dm(5, "/special "+belowList)
+	x.want(x.last(5).text, "side notes are saved", "from below list.", "Send me just the names")
+	x.dm(5, "Change your name to the Christmas themed characters from below list\nSanta\nRudolph\nFrosty the Snowman")
+	if d := x.p.draft(x.ctx, scopeUser, 5); d == nil || len(d.List) != 3 || d.List[0] != "Santa" {
+		t.Fatalf("%+v", d)
+	}
+	x.dm(6, "/special "+belowList+"\nSanta\nRudolph\nFrosty the Snowman")
+	if d := x.p.draft(x.ctx, scopeUser, 6); d == nil || len(d.List) != 3 || strings.Contains(d.Notes, "Santa") || d.Asked != review {
+		t.Fatalf("list under the notes: %+v", d)
+	}
+	x.dm(7, "/special "+strings.Replace(belowList, "Change your name to the Christmas themed characters from below list.", "be nice", 1))
+	if s := x.last(7).text; strings.Contains(s, "are saved") {
+		t.Fatal(s)
+	}
+}
+
+func TestVagueNamesAreCheckedAgainstTheNotes(t *testing.T) {
+	x := setup(t)
+	r := &fakeReader{found: map[string]string{fDoubt: "mismatch", fTitle: "changed by the model"}}
+	x.p.reader = r
+	x.dm(5, "/special "+template)
+	if len(r.calls) != 0 {
+		t.Fatal("a clean template needs no model")
+	}
+	x.dm(5, "any movie villain")
+	d := x.p.draft(x.ctx, scopeUser, 5)
+	if len(r.calls) != 1 || r.calls[0].Known[fNotes] == "" || d.Names != "any movie villain" || d.Title == "changed by the model" {
+		t.Fatalf("%d calls, %+v", len(r.calls), d)
+	}
+	x.want(x.last(5).text, "don't seem to say the same")
+	x.button(5, "Send") // only a warning
+
+	// A pattern or a list is clear, and so are names nobody wrote notes about.
+	x.dm(6, "/special "+template)
+	x.dm(6, "Krissy's ...")
+	x.dm(7, "/special "+strings.Replace(template, "change name to krissy’s something", "be nice", 1))
+	x.dm(7, "any movie villain")
+	if len(r.calls) != 1 {
+		t.Fatalf("%d calls", len(r.calls))
+	}
+
+	// The model thinks a list is missing: ask once, then let them.
+	r.found = map[string]string{fDoubt: "list"}
+	x.dm(8, "/special "+template)
+	x.dm(8, "the characters I posted")
+	if d := x.p.draft(x.ctx, scopeUser, 8); d.hasNames() || d.Asked != fNames {
+		t.Fatalf("%+v", d)
+	}
+	x.dm(8, "the characters I posted")
+	if d := x.p.draft(x.ctx, scopeUser, 8); d.Names != "the characters I posted" || d.Asked != review {
+		t.Fatalf("%+v", d)
+	}
+	x.want(x.last(8).text, "list that I don't have")
+}
+
+func TestButtonsSayWhereItGoes(t *testing.T) {
+	x := setup(t)
+	x.dm(5, "/special "+template)
+	x.dm(5, "skip")
+	name := x.p.settings(x.ctx).ChannelAs
+	x.want(x.last(5).text, "Send for approval</b> asks the team", "in <b>"+name+"</b>")
+	x.press(5, true, x.button(5, "Send for approval"))
+	x.p.Process(x.ctx)
+	x.button(0, "Approve for "+name)
+	x.want(x.last(0).text, "Approve</b> posts it in <b>"+name+"</b>")
+}
+
+func TestPickTheChannel(t *testing.T) {
+	x := setup(t)
+	_ = x.p.updateSettings(x.ctx, func(s *settings) { s.Channel, s.ChannelAs = 0, "" })
+	x.staff("setspecials", "")
+	x.want(x.last(0).text, "Channel: <i>not set</i>", "pick it below")
+	x.press(99, false, x.button(0, "Origin"))
+	if s := x.p.settings(x.ctx); s.Channel != channel || s.ChannelAs == "" {
+		t.Fatalf("%+v", s)
+	}
+	x.staff("setspecials", "")
+	x.button(0, "✅ Origin")
 }

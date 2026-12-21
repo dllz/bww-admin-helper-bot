@@ -27,8 +27,9 @@ const (
 
 // await is a question outside the form: a player's name for special N, or staff's text for it.
 type await struct {
-	N  int       `json:"n"`
-	At time.Time `json:"at"`
+	N    int       `json:"n"`
+	At   time.Time `json:"at"`
+	Chat int64     `json:"chat,omitempty"` // the staff group the text is expected in
 }
 
 // offer is a message that looked like a request, kept until the player says whether it was one.
@@ -177,7 +178,7 @@ func (p *Plugin) offer(ctx context.Context, m *models.Message, text string) bool
 	}
 	p.h.Relay(ctx, m)
 	p.send(ctx, m.From.ID, "📅 I passed that on to the team. Do you want to request a special? I can fill in the form with what you wrote.",
-		plugin.Button{Text: "📅 Yes, request a special", Data: "begin"}, plugin.Button{Text: "✖️ No", Data: "nooffer"})
+		plugin.Button{Text: "📅 Yes, request a special", Style: plugin.Green, Data: "begin"}, plugin.Button{Text: "✖️ No", Data: "nooffer"})
 	return true
 }
 
@@ -227,7 +228,7 @@ func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string 
 			return plain(err.Error())
 		}
 		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "🎭 Your name for <b>"+esc(s.Title)+"</b> is free again.",
-			plugin.Button{Text: "🎭 Book another name", Data: fmt.Sprintf("book:%d", n)})
+			plugin.Button{Text: "🎭 Book another name", Style: plugin.Blue, Data: fmt.Sprintf("book:%d", n)})
 	}
 	return ""
 }
@@ -294,7 +295,7 @@ func (p *Plugin) cmdPublicList(ctx context.Context, c *plugin.Call) {
 	ss = ss[:min(len(ss), 20)]
 	var buttons []plugin.Button
 	if p.h.BotUsername() != "" {
-		buttons = []plugin.Button{{Text: "🎭 Details and names", URL: p.link("specials")}}
+		buttons = []plugin.Button{{Text: "🎭 Details and names", Style: plugin.Blue, URL: p.link("specials")}}
 	}
 	if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), p.listText(ss), buttons...); err != nil {
 		p.h.Log().Info("list in group", "err", err)
@@ -324,9 +325,9 @@ func (p *Plugin) showSpecial(ctx context.Context, user int64, n int) {
 			text += "\n\n" + why
 		} else if b := s.booking(user); b != nil {
 			text += "\n\n🎭 Your name: <b>" + esc(b.Name) + "</b>"
-			buttons = []plugin.Button{{Text: "✏️ Change my name", Data: "book:" + id}, {Text: "✖️ Cancel my name", Data: "unbook:" + id}}
+			buttons = []plugin.Button{{Text: "✏️ Change my name", Style: plugin.Blue, Data: "book:" + id}, {Text: "✖️ Cancel my name", Style: plugin.Red, Data: "unbook:" + id}}
 		} else {
-			buttons = []plugin.Button{{Text: "🎭 Book a name", Data: "book:" + id}}
+			buttons = []plugin.Button{{Text: "🎭 Book a name", Style: plugin.Blue, Data: "book:" + id}}
 		}
 		buttons = append(buttons, plugin.Button{Text: "📋 Names taken", Data: "taken:" + id, NewRow: true})
 	}
@@ -392,9 +393,9 @@ func (p *Plugin) showTaken(ctx context.Context, user int64, n int) {
 		label := "🎭 Book a name"
 		if s.booking(user) != nil {
 			label = "✏️ Change my name"
-			buttons = append(buttons, plugin.Button{Text: "✖️ Cancel my name", Data: fmt.Sprintf("unbook:%d", n)})
+			buttons = append(buttons, plugin.Button{Text: "✖️ Cancel my name", Style: plugin.Red, Data: fmt.Sprintf("unbook:%d", n)})
 		}
-		buttons = append(buttons, plugin.Button{Text: label, Data: fmt.Sprintf("book:%d", n)})
+		buttons = append(buttons, plugin.Button{Text: label, Style: plugin.Blue, Data: fmt.Sprintf("book:%d", n)})
 	}
 	p.send(ctx, user, strings.Join(lines, "\n"), buttons...)
 }
@@ -473,7 +474,7 @@ func (p *Plugin) bookName(ctx context.Context, user int64, player string, n int,
 	p.stopWaiting(ctx, scopeUser, user)
 	id := strconv.Itoa(n)
 	p.send(ctx, user, "✅ <b>"+esc(name)+"</b> is yours for <b>"+esc(s.Title)+"</b>. Change your Telegram name to it before you join.",
-		plugin.Button{Text: "✏️ Change my name", Data: "book:" + id}, plugin.Button{Text: "✖️ Cancel my name", Data: "unbook:" + id},
+		plugin.Button{Text: "✏️ Change my name", Style: plugin.Blue, Data: "book:" + id}, plugin.Button{Text: "✖️ Cancel my name", Style: plugin.Red, Data: "unbook:" + id},
 		plugin.Button{Text: "📋 Names taken", Data: "taken:" + id, NewRow: true})
 	return ""
 }

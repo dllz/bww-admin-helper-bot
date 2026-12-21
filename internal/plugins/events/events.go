@@ -303,7 +303,7 @@ func (p *Plugin) syncRequest(ctx context.Context, s *Special) {
 	if s.RequestRev == s.Rev || s.RequestTries >= maxTries {
 		return
 	}
-	text, buttons := p.requestPost(s)
+	text, buttons := p.requestPost(s, p.settings(ctx).ChannelAs)
 	id, err := s.RequestMsg, error(nil)
 	if id == 0 {
 		id, err = p.sendTopic(ctx, text, buttons...)
@@ -383,7 +383,7 @@ func (p *Plugin) channelButtons(s *Special) []plugin.Button {
 	if s.State != stateApproved || !s.hasNames() || p.h.BotUsername() == "" {
 		return nil
 	}
-	return []plugin.Button{{Text: "🎭 Book a name", URL: p.link("special-" + strconv.Itoa(s.N))}}
+	return []plugin.Button{{Text: "🎭 Book a name", Style: plugin.Blue, URL: p.link("special-" + strconv.Itoa(s.N))}}
 }
 
 // syncExtra gives staff a new /extra #special text when the coming specials changed.

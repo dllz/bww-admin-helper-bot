@@ -20,7 +20,7 @@ import (
 type Plugin interface {
 	// Name is the identifier used in PLUGINS.
 	Name() string
-	// Commands lists the plugin's staff commands (support group only).
+	// Commands lists the plugin's staff commands (support group and other staff groups only).
 	Commands() []Command
 	// Init is called once, before Run and before any command.
 	Init(h Host)
@@ -44,7 +44,13 @@ type Call struct {
 	Msg    *models.Message
 	Args   string
 	Ticket *Ticket // the ticket whose topic the command was used in, or nil
+	// SupportChat is the support group's ID. Staff can use commands in other groups too.
+	SupportChat int64
 }
+
+// Elsewhere reports whether the command was used in another staff group than the support group. Its
+// topics and message IDs mean nothing in the support group, where Post and CreateTopic work.
+func (c *Call) Elsewhere() bool { return c.SupportChat != 0 && c.Msg.Chat.ID != c.SupportChat }
 
 // Ticket is what plugins see of a ticket.
 type Ticket struct {
@@ -75,7 +81,7 @@ type CallbackHandler interface {
 }
 
 // GroupHandler is implemented by plugins that want to see ordinary messages staff send in the support
-// group outside ticket topics. Return true if the message was for the plugin.
+// group outside ticket topics, or in another staff group. Return true if the message was for the plugin.
 type GroupHandler interface {
 	HandleGroup(ctx context.Context, m *models.Message) bool
 }
@@ -95,13 +101,30 @@ type PublicCommander interface {
 	PublicCommands() []PublicCommand
 }
 
+// Chat is a channel or group the bot is in.
+type Chat struct {
+	ID    int64
+	Title string
+}
+
+// Style is a button's colour. Options that are equal to each other have none.
+type Style string
+
+// The colours mean the same everywhere.
+const (
+	Green Style = "success" // goes ahead or confirms
+	Red   Style = "danger"  // stops, refuses or takes something back
+	Blue  Style = "primary" // the main next step
+)
+
 // Button is an inline button. Data comes back in Callback.Data when it is pressed
 // (at most 50 bytes; the host adds the plugin's name in front).
 type Button struct {
 	Text   string
 	Data   string
 	URL    string // opens a link instead; Data is ignored
-	NewRow bool   // start a new row of buttons with this one
+	Style  Style
+	NewRow bool // start a new row of buttons with this one
 }
 
 // Picture is a picture that is already on Telegram.
@@ -118,7 +141,8 @@ type Callback struct {
 	ChatID         int64 // where the message with the button is
 	MessageID      int
 	Private        bool // in the presser's private chat with the bot
-	InSupportGroup bool
+	InSupportGroup bool // or in another staff group
+	Elsewhere      bool // in another staff group, see Call.Elsewhere
 }
 
 // ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
@@ -148,6 +172,9 @@ type Host interface {
 	// Channel finds a channel by @username or ID and checks that the bot may post and edit there.
 	// The error is fit to show to staff.
 	Channel(ctx context.Context, ref string) (id int64, title string, err error)
+	// Channels lists the channels the bot knows it is in. Telegram has no such list, so a channel is only
+	// known once the bot was added to it, or a message was posted there, while the bot was running.
+	Channels(ctx context.Context) []Chat
 	// CreateTopic opens a topic in the support group that isn't anyone's ticket and returns its thread ID.
 	// The name can't contain an @username or a user ID, because the bot links such topics to that user.
 	CreateTopic(ctx context.Context, name string) (int, error)
@@ -168,7 +195,8 @@ type Host interface {
 	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
 	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
 	Relay(ctx context.Context, m *models.Message)
-	// IsAdmin reports whether the user may do admin things: everyone in the support group can.
+	// IsAdmin reports whether the user may do admin things: everyone in the support group or another
+	// staff group can.
 	IsAdmin(ctx context.Context, userID int64) bool
 	// BotUsername is this bot's @username, without the @.
 	BotUsername() string

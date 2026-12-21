@@ -34,17 +34,20 @@ type draft struct {
 	Scope    string          `json:"scope"`
 	User     int64           `json:"user"`
 	UserName string          `json:"user_name"`
+	Chat     int64           `json:"chat,omitempty"` // where it's filled in
 	Thread   int             `json:"thread,omitempty"`
 	Asked    string          `json:"asked,omitempty"`   // a field, or review
 	Skipped  map[string]bool `json:"skipped,omitempty"` // optional fields left empty on purpose
 	Misses   int             `json:"misses,omitempty"`
-	Reads    int             `json:"reads,omitempty"` // messages the model read for this form
+	Doubt    string          `json:"doubt,omitempty"`      // what the model finds wrong with the names
+	ListSent bool            `json:"list_asked,omitempty"` // the model already made us ask for a list once
+	Reads    int             `json:"reads,omitempty"`      // messages the model read for this form
 	At       time.Time       `json:"at"`
 }
 
 func newDraft(scope string, m *models.Message) *draft {
 	return &draft{Scope: scope, User: m.From.ID, UserName: strings.TrimSpace(m.From.FirstName + " " + m.From.LastName),
-		Thread: threadOf(m), Skipped: map[string]bool{}}
+		Chat: m.Chat.ID, Thread: threadOf(m), Skipped: map[string]bool{}}
 }
 
 func (d *draft) staff() bool { return d.Scope == scopeStaff }
@@ -84,8 +87,8 @@ var questions = map[string]string{
 	fDisabled: "🚫 Which <b>roles are disabled</b>? For example <code>thief, tanner</code>.",
 	fWhere:    "📍 <b>Where</b> is it played?",
 	fNotes:    "📝 Any <b>side notes</b> for the players?",
-	fNames: "🎭 Do players <b>change their name</b> for it? Send one of these:\n" +
-		"• a pattern, like <code>Krissy's ...</code>\n• a theme, like <code>any movie villain</code>\n• the list of names to choose from, one per line",
+	fNames: "🎭 <b>Which names can players book?</b> Each player gets one. Send me one of these:\n" +
+		"• the names to choose from, one per line (at least 3)\n• a pattern, like <code>Krissy's ...</code>\n• a theme, like <code>any movie villain</code>",
 	fText: "📝 Any <b>text of your own</b> to put above the channel post?",
 }
 
@@ -152,7 +155,7 @@ func (p *Plugin) expireDraft(ctx context.Context, scope string, user int64) {
 func (p *Plugin) say(ctx context.Context, d *draft, text string, buttons ...plugin.Button) {
 	chat := d.User
 	if d.staff() {
-		chat = 0
+		chat = d.Chat
 		if d.UserName != "" {
 			text = person(d.User, d.UserName) + ", " + text
 		}
@@ -184,7 +187,8 @@ func (p *Plugin) understand(ctx context.Context, d *draft, text string) map[stri
 		asked = ""
 	}
 	r := read(text, asked, p.h.Now())
-	if r.certain || p.reader == nil || d.Reads >= maxReads {
+	check := r.certain && d.vagueNames(r.found)
+	if r.certain && !check || p.reader == nil || d.Reads >= maxReads {
 		return r.found
 	}
 	d.Reads++
@@ -204,6 +208,10 @@ func (p *Plugin) understand(ctx context.Context, d *draft, text string) map[stri
 		}
 		return r.found
 	}
+	if check { // the rules understood it all, only the model's opinion on the names is new
+		r.found[fDoubt] = found[fDoubt]
+		return r.found
+	}
 	if r.labels > 0 { // what they labelled themselves is right
 		for f, v := range r.found {
 			found[f] = v
@@ -213,6 +221,18 @@ func (p *Plugin) understand(ctx context.Context, d *draft, text string) map[stri
 		found[fNames] = list
 	}
 	return found
+}
+
+// vagueNames reports whether a message only describes the names while the side notes say something about
+// them too, so it's worth checking that the two agree.
+func (d *draft) vagueNames(found map[string]string) bool {
+	notes := d.Notes
+	if n, ok := found[fNotes]; ok {
+		notes = n
+	}
+	var t Details
+	return found[fNames] != "" && !reNo.MatchString(found[fNames]) && reAboutName.MatchString(notes) &&
+		t.setNames(found[fNames]) == nil && t.isTheme()
 }
 
 // answer handles a message for the form.
@@ -234,6 +254,18 @@ func (p *Plugin) answer(ctx context.Context, d *draft, text string) {
 		if f == fWhen {
 			got = append(got, "date and time")
 			continue
+		}
+		if f == fNames || f == fNotes {
+			d.Doubt = ""
+		}
+		if f == fNames && d.isTheme() {
+			d.Doubt = found[fDoubt]
+			if d.Doubt == "list" && !d.ListSent { // ask once; if they insist, the preview mentions it
+				d.clear(fNames)
+				d.Doubt, d.ListSent = "", true
+				problems = append(problems, errNoList.Error())
+				continue
+			}
 		}
 		d.Skipped[f] = !d.filled(f)
 		if f != d.Asked {
@@ -281,8 +313,8 @@ func (p *Plugin) askFor(ctx context.Context, d *draft, field, note string) {
 	}
 	id := strconv.FormatInt(d.ID, 10)
 	if field == review {
-		p.say(ctx, d, note+p.preview(d), plugin.Button{Text: "✅ Send", Data: "send:" + id},
-			plugin.Button{Text: "✏️ Change something", Data: "change:" + id}, plugin.Button{Text: "✖️ Cancel", Data: "stop:" + id, NewRow: true})
+		p.say(ctx, d, note+p.preview(d, p.settings(ctx).ChannelAs), plugin.Button{Text: "✅ Send for approval", Style: plugin.Green, Data: "send:" + id},
+			plugin.Button{Text: "✏️ Change something", Style: plugin.Blue, Data: "change:" + id}, plugin.Button{Text: "✖️ Cancel", Style: plugin.Red, Data: "stop:" + id, NewRow: true})
 		return
 	}
 	var buttons []plugin.Button
@@ -297,21 +329,72 @@ func (p *Plugin) askFor(ctx context.Context, d *draft, field, note string) {
 		}
 	case fNames:
 		if g := guessNames(d.Notes); g != "" {
-			buttons = append(buttons, plugin.Button{Text: "🎭 " + short(g, 40), Data: "guess:" + id})
+			buttons = append(buttons, plugin.Button{Text: "🎭 " + short(g, 40), Style: plugin.Green, Data: "guess:" + id})
 		}
-		buttons = append(buttons, plugin.Button{Text: "No, names stay", Data: "skip:" + id + ":" + field})
+		buttons = append(buttons, plugin.Button{Text: "No names to book", Data: "skip:" + id + ":" + field})
 	}
 	if !required[field] && field != fNames {
 		buttons = append(buttons, plugin.Button{Text: "⏭ Skip", Data: "skip:" + id + ":" + field})
 	}
-	buttons = append(buttons, plugin.Button{Text: "✖️ Cancel", Data: "stop:" + id, NewRow: true})
+	buttons = append(buttons, plugin.Button{Text: "✖️ Cancel", Style: plugin.Red, Data: "stop:" + id, NewRow: true})
 	if d.Misses >= maxMisses && !d.staff() {
-		buttons = append(buttons, plugin.Button{Text: "🙋 Ask the team", Data: "help:" + id})
+		buttons = append(buttons, plugin.Button{Text: "🙋 Ask the team", Style: plugin.Blue, Data: "help:" + id})
 	}
-	p.say(ctx, d, note+questions[field], buttons...)
+	question := questions[field]
+	if field == fNames {
+		question = d.namesQuestion()
+	}
+	p.say(ctx, d, note+question, buttons...)
 }
 
-func (p *Plugin) preview(d *draft) string {
+// namesQuestion asks for the names, and shows what the side notes already say about them.
+func (d *draft) namesQuestion() string {
+	if !reAboutName.MatchString(d.Notes) {
+		return questions[fNames]
+	}
+	saved := "\n\n📝 Your side notes are saved: <i>" + esc(short(d.Notes, 200)) + "</i>\n"
+	if reNoList.MatchString(d.Notes) {
+		return "🎭 <b>Which names can players book?</b>" + saved +
+			"They mention a list, but I don't have the names yet. <b>Send me just the names</b>, one per line (at least 3)."
+	}
+	return questions[fNames] + saved + "You don't have to send those again."
+}
+
+// doubts says what looks wrong with the names, or "". It never stops anyone from sending the form.
+func (d *draft) doubts() string {
+	if !d.isTheme() {
+		return ""
+	}
+	switch d.Doubt {
+	case "list":
+		return "\n\n⚠️ The names seem to come from a list that I don't have. Without it, players can book any name."
+	case "mismatch":
+		return "\n\n⚠️ The names and the side notes don't seem to say the same. Is that right?"
+	case "unclear":
+		return "\n\n⚠️ Players may not understand which names fit. Maybe describe them a bit more, or send a list."
+	}
+	return ""
+}
+
+// whenPosted says where and when the special is announced once someone presses the button.
+func (p *Plugin) whenPosted(d *Details, channel, button string) string {
+	s := "📢 <b>" + button + "</b> "
+	if button == "Approve" {
+		s += "posts it"
+	} else {
+		s += "asks the team to approve it. After that it's posted"
+	}
+	if channel == "" {
+		return s + " in the channel, once one is set."
+	}
+	s += " in <b>" + esc(channel) + "</b>"
+	if t, ok := d.start(); ok && p.h.Now().Before(t.Add(-announceBefore)) {
+		return s + " a week before it starts, " + readerTime(t.Add(-announceBefore), "wDT") + "."
+	}
+	return s + " right away."
+}
+
+func (p *Plugin) preview(d *draft, channel string) string {
 	text := "👀 <b>This is what I have:</b>\n\n"
 	if d.Text != "" {
 		text += esc(d.Text) + "\n\n"
@@ -320,7 +403,7 @@ func (p *Plugin) preview(d *draft) string {
 	if !d.hasNames() {
 		text += "\n\n🎭 No names to book"
 	}
-	return text + "\n\nCheck “Your time” especially. Is it all right? You can also just type what should be different."
+	return text + d.doubts() + "\n\n" + p.whenPosted(&d.Details, channel, "Send for approval") + "\n\nCheck “Your time” especially. Is it all right? You can also just type what should be different."
 }
 
 // formPressed handles the form's buttons. Data is <action>:<draft id>[:<value>].

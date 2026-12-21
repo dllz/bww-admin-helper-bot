@@ -45,6 +45,9 @@ type App struct {
 	setMu sync.RWMutex
 	set   settings
 
+	chats   sync.Map   // chat id -> knownChat, as stored
+	chatsMu sync.Mutex // held while the admin chats are changed
+
 	startedAt time.Time
 	inline    bool     // inline mode is on in @BotFather
 	members   sync.Map // user id -> until when they count as a support group member
@@ -101,17 +104,28 @@ func (a *App) Handle(ctx context.Context, _ *bot.Bot, u *models.Update) {
 		a.onEdit(ctx, u.EditedMessage)
 	case u.CallbackQuery != nil:
 		a.onCallback(ctx, u.CallbackQuery)
+	case u.MyChatMember != nil:
+		a.onMembership(ctx, u.MyChatMember)
+	case u.ChannelPost != nil:
+		a.seeChat(ctx, u.ChannelPost.Chat)
 	case u.InlineQuery != nil:
 		a.onInline(ctx, u.InlineQuery)
 	}
 }
 
 func (a *App) onMessage(ctx context.Context, m *models.Message) {
+	if m.MigrateToChatID != 0 {
+		a.chatMoved(ctx, m.Chat.ID, m.MigrateToChatID)
+		return
+	}
+	a.seeChat(ctx, m.Chat)
 	switch {
 	case m.Chat.Type == models.ChatTypePrivate:
 		a.onPrivate(ctx, m)
 	case m.Chat.ID == a.cfg.SupportChatID:
 		a.onSupport(ctx, m)
+	case a.isCommandChat(m.Chat.ID):
+		a.onCommandChat(ctx, m)
 	case m.Chat.Type == models.ChatTypeGroup || m.Chat.Type == models.ChatTypeSupergroup:
 		if name, args, ok := command(m.Text, a.botUsername); ok && !a.publicCommand(ctx, m, name, args) {
 			a.statsCommand(ctx, m, name, args, m.Chat.ID, 0)
@@ -167,12 +181,15 @@ func (a *App) deliverPrivate(ctx context.Context, m *models.Message) {
 	if copyable(m) {
 		a.userMessage(ctx, m)
 	}
+	if isCmd { // the message still went to the ticket, in case it was meant for the team
+		a.suggest(ctx, m, name, args, a.playerCommandNames())
+	}
 }
 
-// isStaff accepts human members and anonymous admins posting as the group.
+// isStaff accepts human members and anonymous admins posting as the group (the message is from a staff group).
 func (a *App) isStaff(m *models.Message) bool {
 	if m.SenderChat != nil {
-		return m.SenderChat.ID == a.cfg.SupportChatID
+		return m.SenderChat.ID == m.Chat.ID
 	}
 	return m.From != nil && !m.From.IsBot
 }

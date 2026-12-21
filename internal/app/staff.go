@@ -63,6 +63,26 @@ func (a *App) onSupport(ctx context.Context, m *models.Message) {
 	}
 }
 
+// onCommandChat handles another staff group: commands work there, and answers to a form started there.
+// Nothing is relayed to or from it, and the bot only writes there to answer.
+func (a *App) onCommandChat(ctx context.Context, m *models.Message) {
+	if !a.isStaff(m) {
+		return
+	}
+	if name, args, ok := command(m.Text, a.botUsername); ok {
+		switch name {
+		case "link", "scan", "cleanupnotes", "setadminchat": // about the support group itself, or who is staff
+			a.reply(ctx, m, "Use /"+name+" in the group with the tickets.", false)
+		default:
+			a.staffCommand(ctx, m, nil, name, args)
+		}
+		return
+	}
+	if !strings.HasPrefix(m.Text, "/") && copyable(m) && !a.isNote(m) && !a.fromSearch(m) {
+		a.pluginGroup(ctx, m)
+	}
+}
+
 func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Ticket, name, args string) {
 	needTicket := func() bool {
 		if t == nil {
@@ -94,6 +114,8 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		a.ban(ctx, m, t, args)
 	case "unban":
 		a.unban(ctx, m, t, args)
+	case "setadminchat":
+		a.setAdminChat(ctx, m, args)
 	case "settings", "setgroup", "setgreeting", "setautoreply":
 		a.settingsCommand(ctx, m, name, args)
 	case "link":
@@ -134,7 +156,9 @@ func (a *App) staffCommand(ctx context.Context, m *models.Message, t *store.Tick
 		}
 		a.statsCommand(ctx, m, name, args, a.werewolfGroup(), target)
 	default:
-		a.pluginCommand(ctx, m, t, name, args)
+		if !a.pluginCommand(ctx, m, t, name, args) {
+			a.suggest(ctx, m, name, args, a.staffCommandNames())
+		}
 	}
 }
 

@@ -286,7 +286,7 @@ func inviteButtons(inv *Invite) []plugin.Button {
 	if !inv.topPlayer() {
 		return nil
 	}
-	return []plugin.Button{{Text: "🎁 Give my GIF to someone else", Data: "give"}}
+	return []plugin.Button{{Text: "🎁 Give my GIF to someone else", Style: plugin.Blue, Data: "give"}}
 }
 
 func inviteLine(inv *Invite) string {
@@ -453,7 +453,7 @@ func (p *Plugin) ticketThread(ctx context.Context, userID int64) int {
 }
 
 func doneButton(inv *Invite) plugin.Button {
-	return plugin.Button{Text: "✅ Mark done", Data: fmt.Sprintf("done:%d", inv.UserID)}
+	return plugin.Button{Text: "✅ Mark done", Style: plugin.Green, Data: fmt.Sprintf("done:%d", inv.UserID)}
 }
 
 // requestText is the ready /addgif command for one choice.
@@ -951,7 +951,9 @@ func (p *Plugin) botLink() string {
 	return "the bot"
 }
 
-func cancelButton() plugin.Button { return plugin.Button{Text: "✖️ Cancel", Data: "givecancel"} }
+func cancelButton() plugin.Button {
+	return plugin.Button{Text: "✖️ Cancel", Style: plugin.Red, Data: "givecancel"}
+}
 
 // pickRecipient resolves the @username or ID a giving player sent and asks them to confirm.
 func (p *Plugin) pickRecipient(ctx context.Context, inv *Invite, m *models.Message, who string) {
@@ -971,7 +973,7 @@ func (p *Plugin) pickRecipient(ctx context.Context, inv *Invite, m *models.Messa
 	}
 	_, _ = p.h.ReplyPrivate(ctx, m, fmt.Sprintf("Give your top-player GIF to %s (<code>%d</code>)? You can't undo this.",
 		mention(to, name), to),
-		plugin.Button{Text: "✅ Yes, give it", Data: fmt.Sprintf("giveto:%d", to)}, cancelButton())
+		plugin.Button{Text: "✅ Yes, give it", Style: plugin.Green, Data: fmt.Sprintf("giveto:%d", to)}, cancelButton())
 }
 
 // resolvePlayer turns "@username" or an ID into a Black Werewolf player. On failure the ID is 0
@@ -1046,6 +1048,10 @@ func (p *Plugin) cmdSchedule(ctx context.Context, c *plugin.Call) {
 }
 
 func (p *Plugin) cmdHere(ctx context.Context, c *plugin.Call) {
+	if c.Elsewhere() {
+		p.h.Reply(ctx, c.Msg, "GIF requests are always posted in the group with the tickets. Use this in one of its topics.")
+		return
+	}
 	thread := 0
 	if c.Msg.IsTopicMessage {
 		thread = c.Msg.MessageThreadID

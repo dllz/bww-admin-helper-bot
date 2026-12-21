@@ -22,8 +22,41 @@ const (
 var (
 	reSlot    = regexp.MustCompile(`(?i)\.{2,}|…|_{2,}|[<\[(](?:your\s+)?(?:name|something|anything|\w+ name)[>\])]|\b(?:something|anything|smth|whatever)\b`)
 	reYesOnly = regexp.MustCompile(`(?i)^\W*(yes|yep|yeah|ya|sure|ok|okay|they do)\W*$`)
-	reRename  = regexp.MustCompile(`(?i)\b(?:chang\w*|set|renam\w*|put)\b[^.\n]{0,20}?\bnames?\s+(?:to|as|into)\s+([^\n]+)`)
+	// a sentence that points to a list, without the list
+	reNoList = regexp.MustCompile(`(?i)\b(?:(?:below|following|attached|this|the)\s+list|list\s+(?:below|of\s+names)|names?\s+below)\b`)
+	reRename = regexp.MustCompile(`(?i)\b(?:chang\w*|set|renam\w*|put)\b[^.\n]{0,20}?\bnames?\s+(?:to|as|into)\s+([^\n]+)`)
 )
+
+var (
+	errNoList   = errors.New("That mentions a list, but the names themselves aren't in it. Send them one per line, at least 3.")
+	reAboutName = regexp.MustCompile(`(?i)\b(?:nick|user)?names?\b`)
+)
+
+// underHeading takes a list of short lines from under a sentence that announces it.
+func underHeading(text string) (heading string, names []string) {
+	var lines []string
+	for _, l := range strings.Split(text, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) < 4 || !reNoList.MatchString(lines[0]) {
+		return "", nil
+	}
+	for _, l := range lines[1:] {
+		if m := reItem.FindStringSubmatch(l); m != nil {
+			l = m[1]
+		}
+		if len(strings.Fields(l)) > 4 || len([]rune(l)) > maxName {
+			return "", nil
+		}
+		names = append(names, l)
+	}
+	return lines[0], names
+}
+
+// isTheme reports whether the names are only described, not a pattern or a list.
+func (d *Details) isTheme() bool { return d.Names != "" && !strings.Contains(d.Names, slot) }
 
 // setNames reads a pattern, a theme or a list of names.
 func (d *Details) setNames(value string) error {
@@ -33,6 +66,9 @@ func (d *Details) setNames(value string) error {
 	value = strings.Join(strings.Fields(value), " ")
 	if reYesOnly.MatchString(value) {
 		return errors.New("Which names? Send a pattern like <code>Krissy's ...</code>, a theme like <code>any movie villain</code>, or the list of names.")
+	}
+	if reNoList.MatchString(value) {
+		return errNoList
 	}
 	if len([]rune(value)) > 100 {
 		return errors.New("That's too long. Send a pattern like <code>Krissy's ...</code>, or a short theme.")

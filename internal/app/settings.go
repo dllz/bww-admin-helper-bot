@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -12,6 +13,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 )
 
 // Settings are stored in the database and changed by support-group members with commands.
@@ -19,6 +21,7 @@ const (
 	keyWerewolfGroup = "werewolf_group_id"
 	keyGreeting      = "greeting"
 	keyAutoReply     = "auto_reply"
+	keyAdminChats    = "admin_chats" // JSON
 )
 
 // DefaultGreeting is sent on /start until an admin sets another with /setgreeting.
@@ -28,6 +31,7 @@ type settings struct {
 	werewolfGroup int64
 	greeting      string
 	autoReply     string
+	adminChats    []adminChat
 }
 
 // LoadSettings reads the stored settings. Call it once at startup.
@@ -40,6 +44,11 @@ func (a *App) LoadSettings(ctx context.Context) error {
 	if v := m[keyWerewolfGroup]; v != "" {
 		if s.werewolfGroup, err = strconv.ParseInt(v, 10, 64); err != nil {
 			return fmt.Errorf("stored %s %q: %w", keyWerewolfGroup, v, err)
+		}
+	}
+	if v := m[keyAdminChats]; v != "" {
+		if err := json.Unmarshal([]byte(v), &s.adminChats); err != nil {
+			return fmt.Errorf("stored %s: %w", keyAdminChats, err)
 		}
 	}
 	a.setMu.Lock()
@@ -71,21 +80,37 @@ func (a *App) saveSetting(ctx context.Context, key, value string) error {
 	return a.LoadSettings(ctx)
 }
 
-// isAdmin reports whether the sender may do admin things: everyone in the support group can.
-// Players are never in it, they only talk through the bot.
+// isAdmin reports whether the sender may do admin things: everyone in the support group and the other
+// staff groups can. Players are never in those, they only talk through the bot.
 func (a *App) isAdmin(ctx context.Context, m *models.Message) bool {
 	if m.SenderChat != nil {
-		return m.SenderChat.ID == a.cfg.SupportChatID // anonymous admin
+		return m.SenderChat.ID == m.Chat.ID // anonymous admin
 	}
 	if m.From == nil {
 		return false
 	}
+	if a.isCommandChat(m.Chat.ID) {
+		return true // they're writing in it
+	}
 	return a.isAdminID(ctx, m.From.ID)
 }
 
-// inSupportGroup asks Telegram whether the user is in the support group.
-func (a *App) inSupportGroup(ctx context.Context, userID int64) (bool, error) {
-	m, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: a.cfg.SupportChatID, UserID: userID})
+// inStaffGroup asks Telegram whether the user is in the support group or another staff group.
+func (a *App) inStaffGroup(ctx context.Context, userID int64) (bool, error) {
+	in, err := a.inGroup(ctx, a.cfg.SupportChatID, userID)
+	for _, id := range a.AdminChats() {
+		if in {
+			return true, nil
+		}
+		var e error
+		in, e = a.inGroup(ctx, id, userID)
+		err = errors.Join(err, e)
+	}
+	return in, err
+}
+
+func (a *App) inGroup(ctx context.Context, chatID, userID int64) (bool, error) {
+	m, err := a.tg.GetChatMember(ctx, &bot.GetChatMemberParams{ChatID: chatID, UserID: userID})
 	if err != nil {
 		return false, err
 	}
@@ -93,7 +118,7 @@ func (a *App) inSupportGroup(ctx context.Context, userID int64) (bool, error) {
 }
 
 func (a *App) isAdminID(ctx context.Context, userID int64) bool {
-	in, err := a.inSupportGroup(ctx, userID)
+	in, err := a.inStaffGroup(ctx, userID)
 	if err != nil {
 		a.log.Warn("admin check", "err", err)
 	}
@@ -151,15 +176,36 @@ func (a *App) setGroup(ctx context.Context, m *models.Message, args string, off 
 		a.reply(ctx, m, "✅ Werewolf group cleared.", false)
 		return
 	}
-	id, err := strconv.ParseInt(strings.TrimSpace(args), 10, 64)
-	if err != nil || id >= 0 {
-		a.reply(ctx, m, "Usage: /setgroup <group id>, e.g. /setgroup -1001234567890 (or /setgroup off).", false)
+	if args == "" {
+		text, markup := a.groupMenu(ctx)
+		if m.Chat.ID != a.cfg.SupportChatID {
+			markup = nil // the buttons only work in the support group
+		}
+		a.replyWith(ctx, m, text, true, markup)
 		return
 	}
+	ref, err := plugin.ChatRef(args)
+	if err != nil {
+		a.reply(ctx, m, "⚠️ "+err.Error()+". (/setgroup off clears it.)", false)
+		return
+	}
+	id, err := strconv.ParseInt(ref, 10, 64) // an ID works without the bot being in the group
+	if err != nil {
+		c, err := a.tg.GetChat(ctx, &bot.GetChatParams{ChatID: ref})
+		if err != nil || !isGroup(c.Type) {
+			a.reply(ctx, m, "⚠️ I can't find a group with that name.", false)
+			return
+		}
+		id = c.ID
+	}
+	a.reply(ctx, m, a.saveGroup(ctx, id), true)
+}
+
+// saveGroup stores the Werewolf group and says how that went (HTML).
+func (a *App) saveGroup(ctx context.Context, id int64) string {
 	if err := a.saveSetting(ctx, keyWerewolfGroup, strconv.FormatInt(id, 10)); err != nil {
 		a.log.Error("save setting", "err", err)
-		a.reply(ctx, m, "⚠️ Could not save the setting.", false)
-		return
+		return "⚠️ Could not save the setting."
 	}
 	text := fmt.Sprintf("✅ Werewolf group set to <code>%d</code>.", id)
 	if a.stats != nil {
@@ -173,7 +219,7 @@ func (a *App) setGroup(ctx context.Context, m *models.Message, args string, off 
 			text += "\nFound: <b>" + html.EscapeString(g.Name) + "</b>"
 		}
 	}
-	a.reply(ctx, m, text, true)
+	return text
 }
 
 func (a *App) settingsText(ctx context.Context) string {
@@ -181,10 +227,15 @@ func (a *App) settingsText(ctx context.Context) string {
 	var b strings.Builder
 	b.WriteString("⚙️ <b>Settings</b>\n")
 	if s.werewolfGroup == 0 {
-		b.WriteString("🐺 Werewolf group: <i>not set</i> (/setgroup &lt;id&gt;)\n")
+		b.WriteString("🐺 Werewolf group: <i>not set</i> (/setgroup)\n")
 	} else {
 		fmt.Fprintf(&b, "🐺 Werewolf group: <code>%d</code>\n", s.werewolfGroup)
 	}
+	admin := a.adminChatTitles()
+	if admin == "" {
+		admin = "<i>none</i>"
+	}
+	b.WriteString("🛡 Admin chats: " + admin + " (/setadminchat)\n")
 	if a.stats == nil {
 		b.WriteString("📊 Stats: off (BWW_API_URL is not set)\n")
 	} else {

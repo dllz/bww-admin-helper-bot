@@ -36,6 +36,9 @@ system that one group fully controls and can extend.
   it, and if the API is down new people are let through.
 - Everyone in the support group is staff and can use every command and button. They don't need to be a Telegram
   admin there, so only add people you trust.
+- **Commands in another staff group**: pick it with `/setadminchat`. Commands, their buttons and `/newspecial` work there,
+  and everyone in it counts as staff, so only private groups can be picked. Tickets, requests and reports still go to the support group only. Commands about a ticket's topic
+  need the support group. Make the bot an admin there, or it can't read answers to its questions or check who presses a button.
 
 **Taking over from Livegram (or another bot)**
 
@@ -145,12 +148,12 @@ the small interface in `internal/plugin`.
     the reader's own time zone with a countdown, and is updated when the special is changed or cancelled.
   - Whenever the coming specials change, the bot posts a ready `/extra #special` text with all of them in the specials topic. Copy it to
     your group: bots can't use each other's commands. `/specialtext` shows it again.
-  - Names: a special can have a pattern (`Krissy's ...`), a theme (`any movie villain`) or a list of names to choose from. From 7 days
+  - Names: a special can have a pattern (`Krissy's ...`), a theme (`any movie villain`) or a list of names to choose from. If the names are vague and the side notes mention names too, Groq compares them and the preview warns if they don't match. From 7 days
     before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. Names too close to
     a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
   - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
     buttons to cancel a special.
-  - Setup: make the bot an admin of the channel with the right to post and edit messages, then run `/setspecials channel @yourchannel` and
+  - Setup: make the bot an admin of the channel with the right to post and edit messages, then pick it with `/setspecials` and run
     `/setspecials group @yourgroup` (suggested for "Where"). `/setspecials here` picks the topic; otherwise the bot makes one.
   - With a self-hosted Bot API server that is too old for Telegram's date format, posts show the time in UTC instead.
 
@@ -167,6 +170,7 @@ bot asks for each field instead. `GROQ_MODEL` changes the model (default `openai
 **Finding commands**
 - `/find <words>` (or `/help <words>`) searches the staff commands by name, description and related words, so
   `/find cancel` finds `/stopcheckgames`. Small typos are fine.
+- A mistyped command gets a "Did you mean …?" with the right one to copy, for staff and in players' private chats.
 - Inline search: type `@yourbot stop` in the support group and matches appear as you type. Picking one runs it, or,
   for commands that need more input or shouldn't run by accident (like `/ban`), posts what it does. Those posts are
   never sent to the ticket's user. Only members of the support group get results.
@@ -174,7 +178,10 @@ bot asks for each field instead. `GROQ_MODEL` changes the model (default `openai
 - `/help` lists everything.
 
 **Settings** (anyone in the support group, stored in the database)
-- `/setgroup <id>`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.
+- Chats are picked from buttons. Telegram has no list of the chats a bot is in, so the bot offers the ones it was added to or saw a
+  message in while running. A link to any message in the chat works too; invite links don't, bots can't look those up.
+- `/setadminchat`: another staff group where commands work.
+- `/setgroup`: your Werewolf group, used for "top player last week" on the card and for stats in the support group.
 - `/setgreeting <text>`: the reply to /start. `/setautoreply <text>`: sent once when a new ticket opens (`off` to disable).
 - `/settings`: show everything.
 

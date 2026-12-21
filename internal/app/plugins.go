@@ -73,7 +73,7 @@ func (a *App) pluginCommand(ctx context.Context, m *models.Message, t *store.Tic
 		a.reply(ctx, m, "Only members of this group can use /"+name+".", false)
 		return true
 	}
-	call := &plugin.Call{Msg: m, Args: args}
+	call := &plugin.Call{Msg: m, Args: args, SupportChat: a.cfg.SupportChatID}
 	if t != nil {
 		call.Ticket = &plugin.Ticket{UserID: t.UserID, ThreadID: t.ThreadID, Name: t.FullName}
 	}
@@ -102,7 +102,7 @@ func (h *pluginHost) markup(buttons []plugin.Button) models.ReplyMarkup {
 			rows = append(rows, nil)
 		}
 		last := len(rows) - 1
-		button := models.InlineKeyboardButton{Text: b.Text, URL: b.URL}
+		button := models.InlineKeyboardButton{Text: b.Text, URL: b.URL, Style: string(b.Style)}
 		if b.URL == "" {
 			button.CallbackData = h.name + ":" + b.Data
 		}
@@ -322,11 +322,15 @@ func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
 		if ban, _ := a.st.GetBan(ctx, q.From.ID); ban != nil {
 			return
 		}
-	} else if chatID != a.cfg.SupportChatID {
+	} else if chatID != a.cfg.SupportChatID && !a.isCommandChat(chatID) {
 		return
 	}
 	if private && name == captchaName {
 		notice = a.captchaPressed(ctx, q.From.ID, msgID, data)
+		return
+	}
+	if chatID == a.cfg.SupportChatID && name == chatsName {
+		notice = a.chatsPressed(ctx, q.From.ID, msgID, data)
 		return
 	}
 	for _, p := range a.plugins {
@@ -336,7 +340,7 @@ func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
 		}
 		notice = ch.HandleCallback(ctx, &plugin.Callback{
 			Data: data, UserID: q.From.ID, UserName: fullName(&q.From), ChatID: chatID, MessageID: msgID,
-			Private: private, InSupportGroup: chatID == a.cfg.SupportChatID,
+			Private: private, InSupportGroup: !private, Elsewhere: a.isCommandChat(chatID),
 		})
 		return
 	}

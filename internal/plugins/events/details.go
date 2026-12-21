@@ -254,6 +254,9 @@ func listItems(text string, plain bool) (names []string, rest string) {
 	if !plain {
 		return nil, text
 	}
+	if heading, names := underHeading(text); names != nil {
+		return names, heading
+	}
 	short := func(parts []string, words int) bool {
 		for _, s := range parts {
 			if len(strings.Fields(s)) > words || len([]rune(s)) > maxName {
@@ -307,6 +310,9 @@ func read(text, asked string, now time.Time) reading {
 			left = append(left, strings.TrimSpace(line))
 		}
 	}
+	if heading, list := underHeading(r.found[fNotes]); list != nil && r.found[fNames] == "" {
+		r.found[fNotes], r.found[fNames] = heading, strings.Join(list, "\n")
+	}
 	if r.labels > 0 {
 		if r.labels >= 3 && r.found[fTitle] == "" && len(left) > 0 {
 			r.found[fTitle], left = left[0], left[1:]
@@ -325,7 +331,8 @@ func read(text, asked string, now time.Time) reading {
 		}
 	default:
 		if names != nil {
-			break // the list was the answer
+			r.certain = reNoList.MatchString(rest) // only a sentence announcing the list
+			break
 		}
 		correction := reCorrection.MatchString(rest) && !reNo.MatchString(rest)
 		if correction && w.found() {
@@ -391,6 +398,9 @@ func startsWithSymbol(line string) bool {
 
 // --- for the language model ----------------------------------------------------------
 
+// fDoubt is not a field of the form: it's what the model finds wrong with the names.
+const fDoubt = "names_problem"
+
 const formAbout = "Someone plans a special: an event game of the Werewolf game in a Telegram group."
 
 func modelFields(staff bool) []extract.Field {
@@ -404,6 +414,8 @@ func modelFields(staff bool) []extract.Field {
 		{Name: fDisabled, Desc: "roles that are switched off, separated by commas, e.g. thief, tanner. 'none' if they say no roles are off"},
 		{Name: fWhere, Desc: "the group it is played in, e.g. @bworigin"},
 		{Name: fNames, Desc: "how players change their name for it: a pattern with ... for the player's own part, e.g. Krissy's ..., or a short theme, e.g. any movie villain. 'no' if they say names stay the same"},
+		{Name: fDoubt, Desc: "only if this message says how names change: 'list' if it points to a list of names that isn't in the message, " +
+			"'mismatch' if it contradicts the side notes, 'unclear' if players couldn't tell which names fit. Null if it's fine"},
 		{Name: fNotes, Desc: "other instructions for the players, including the one about changing names"},
 	}
 	if staff {

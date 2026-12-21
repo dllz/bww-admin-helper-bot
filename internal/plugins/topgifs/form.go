@@ -251,13 +251,13 @@ func (p *Plugin) askNext(ctx context.Context, m *models.Message, d *draft, note 
 	default:
 		note = ""
 		text = fmt.Sprintf("Is this right?\n\n<b>Purpose:</b> %s\n<b>Hash:</b> <code>%s</code>", html.EscapeString(d.Purpose), html.EscapeString(d.Hash))
-		buttons = []plugin.Button{{Text: "✅ Correct", Data: "gifok"}, {Text: "✏️ Change", Data: "gifchange"}}
+		buttons = []plugin.Button{{Text: "✅ Correct", Style: plugin.Green, Data: "gifok"}, {Text: "✏️ Change", Style: plugin.Blue, Data: "gifchange"}}
 	}
 	if note != "" {
 		text = note + "\n\n" + text
 	}
 	if d.Misses >= maxMisses {
-		buttons = append(buttons, plugin.Button{Text: "🙋 Ask the team", Data: "gifhelp", NewRow: true})
+		buttons = append(buttons, plugin.Button{Text: "🙋 Ask the team", Style: plugin.Blue, Data: "gifhelp", NewRow: true})
 	}
 	_, _ = p.h.ReplyPrivate(ctx, m, text, buttons...)
 }

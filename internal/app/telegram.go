@@ -23,6 +23,8 @@ type Telegram interface {
 	ReopenForumTopic(ctx context.Context, p *bot.ReopenForumTopicParams) (bool, error)
 	PinChatMessage(ctx context.Context, p *bot.PinChatMessageParams) (bool, error)
 	ID() int64
+	SetMyCommands(ctx context.Context, p *bot.SetMyCommandsParams) (bool, error)
+	DeleteMyCommands(ctx context.Context, p *bot.DeleteMyCommandsParams) (bool, error)
 	GetChat(ctx context.Context, p *bot.GetChatParams) (*models.ChatFullInfo, error)
 	GetChatMember(ctx context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error)
 	SendChatAction(ctx context.Context, p *bot.SendChatActionParams) (bool, error)

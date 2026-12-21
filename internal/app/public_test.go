@@ -180,3 +180,12 @@ func TestChannel(t *testing.T) {
 		t.Fatal(id, title, err)
 	}
 }
+
+func TestButtonColours(t *testing.T) {
+	h := &pluginHost{name: "p"}
+	m := h.markup([]plugin.Button{{Text: "a", Data: "x", Style: plugin.Green}, {Text: "b", URL: "https://t.me/x", Style: plugin.Blue}, {Text: "c", Data: "y"}}).(*models.InlineKeyboardMarkup)
+	row := m.InlineKeyboard[0]
+	if row[0].Style != "success" || row[1].Style != "primary" || row[2].Style != "" {
+		t.Fatalf("%+v", row)
+	}
+}

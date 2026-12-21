@@ -38,26 +38,31 @@ func (p *Plugin) Commands() []plugin.Command {
 			Help:     "/removename &lt;number&gt; &lt;name&gt;: free a booked name again", Handle: p.cmdRemoveName},
 		{Name: "setspecials", Description: "Set the channel, group and topic for specials", AdminOnly: true, Confirm: true,
 			Keywords: words + "configure channel group topic",
-			Help: "/setspecials channel @yourchannel, /setspecials group @yourgroup (suggested for “Where”), " +
-				"or /setspecials here in a topic for requests", Handle: p.cmdSet},
+			Help: "/setspecials: pick the channel for specials. /setspecials group @yourgroup is suggested for “Where”, " +
+				"and /setspecials here in a topic makes it the one for requests", Handle: p.cmdSet},
 	}
 }
 
 func title(s *Special) string { return fmt.Sprintf("#%d <b>%s</b>", s.N, esc(s.Title)) }
 
 // requestPost is the post staff approve a special with. It keeps showing what became of it.
-func (p *Plugin) requestPost(s *Special) (string, []plugin.Button) {
+// channel is the name of the channel it goes to, or "" if there is none yet.
+func (p *Plugin) requestPost(s *Special, channel string) (string, []plugin.Button) {
 	n := strconv.Itoa(s.N)
-	approve := plugin.Button{Text: "✅ Approve", Data: "ok:" + n}
-	text := plugin.Button{Text: "📝 Add text", Data: "text:" + n}
-	cancel := plugin.Button{Text: "❌ Cancel special", Data: "cancel:" + n, NewRow: true}
+	approve, reject := plugin.Button{Text: "✅ Approve", Style: plugin.Green, Data: "ok:" + n}, plugin.Button{Text: "❌ Reject", Style: plugin.Red, Data: "no:" + n}
+	if channel != "" { // approving is what gets it posted
+		approve.Text, reject.NewRow = "✅ Approve for "+short(channel, 30), true
+	}
+	text := plugin.Button{Text: "📝 Add text", Style: plugin.Blue, Data: "text:" + n}
+	cancel := plugin.Button{Text: "❌ Cancel special", Style: plugin.Red, Data: "cancel:" + n, NewRow: true}
 	var head string
 	var buttons []plugin.Button
 	switch s.State {
 	case statePending:
 		head = "📅 <b>New special #" + n + "</b>, waiting for approval"
-		buttons = []plugin.Button{approve, {Text: "❌ Reject", Data: "no:" + n}, text}
-		buttons[2].NewRow = true
+		head += "\n" + p.whenPosted(&s.Details, channel, "Approve")
+		text.NewRow = channel == ""
+		buttons = []plugin.Button{approve, reject, text}
 	case stateApproved:
 		head = "✅ <b>Special #" + n + "</b>, approved by " + esc(s.DecidedBy)
 		buttons = []plugin.Button{text, cancel}
@@ -130,7 +135,7 @@ func (p *Plugin) cmdList(ctx context.Context, c *plugin.Call) {
 		}
 		lines = append(lines, line)
 		if i < 40 {
-			buttons = append(buttons, plugin.Button{Text: fmt.Sprintf("❌ Cancel #%d", s.N), Data: fmt.Sprintf("cancel:%d", s.N), NewRow: i%3 == 0})
+			buttons = append(buttons, plugin.Button{Text: fmt.Sprintf("❌ Cancel #%d", s.N), Style: plugin.Red, Data: fmt.Sprintf("cancel:%d", s.N), NewRow: i%3 == 0})
 		}
 	}
 	if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), strings.Join(lines, "\n\n"), buttons...); err != nil {
@@ -256,7 +261,7 @@ func (p *Plugin) cmdRemoveName(ctx context.Context, c *plugin.Call) {
 	}
 	p.h.Reply(ctx, c.Msg, fmt.Sprintf("✅ Removed <b>%s</b> (%s) from %s.", esc(gone.Name), person(gone.UserID, gone.Player), title(s)))
 	_, _ = p.h.SendPrivate(ctx, gone.UserID, fmt.Sprintf("🎭 The team removed your name <b>%s</b> for <b>%s</b>. You can book another one.", esc(gone.Name), esc(s.Title)),
-		plugin.Button{Text: "🎭 Book a name", Data: fmt.Sprintf("book:%d", n)})
+		plugin.Button{Text: "🎭 Book a name", Style: plugin.Blue, Data: fmt.Sprintf("book:%d", n)})
 }
 
 func (p *Plugin) cmdSet(ctx context.Context, c *plugin.Call) {
@@ -265,20 +270,19 @@ func (p *Plugin) cmdSet(ctx context.Context, c *plugin.Call) {
 	set, reply := p.settings(ctx), ""
 	switch what = strings.ToLower(what); {
 	case what == "channel" && value != "":
-		ref := strings.TrimPrefix(strings.TrimPrefix(value, "https://"), "t.me/")
-		if _, err := strconv.ParseInt(ref, 10, 64); err != nil && !strings.HasPrefix(ref, "@") {
-			ref = "@" + ref
-		}
-		id, name, err := p.h.Channel(ctx, ref)
+		ref, err := plugin.ChatRef(value)
 		if err != nil {
 			p.h.Reply(ctx, c.Msg, "⚠️ "+esc(err.Error())+".")
 			return
 		}
-		set.Channel, set.ChannelAs = id, name
-		reply = "✅ Specials are posted in <b>" + esc(name) + "</b>, 7 days before they start."
+		p.h.Reply(ctx, c.Msg, p.setChannel(ctx, ref))
+		return
 	case what == "group" && value != "":
 		set.Where = short(value, 100)
 		reply = "✅ I'll suggest " + esc(set.Where) + " for “Where”."
+	case what == "here" && c.Elsewhere():
+		p.h.Reply(ctx, c.Msg, "Requests are always posted in the group with the tickets. Use this in one of its topics.")
+		return
 	case what == "here" && c.Ticket == nil && c.Msg.IsTopicMessage:
 		set.Thread = c.Msg.MessageThreadID
 		reply = "✅ Requests for specials go to this topic."
@@ -289,19 +293,44 @@ func (p *Plugin) cmdSet(ctx context.Context, c *plugin.Call) {
 			}
 			return esc(s)
 		}
-		p.h.Reply(ctx, c.Msg, "📅 <b>Specials</b>\nChannel: "+or(set.ChannelAs, "not set")+"\nGroup: "+or(set.Where, "not set")+
-			"\n\nChange with <code>/setspecials channel @yourchannel</code>, <code>/setspecials group @yourgroup</code>, "+
-			"or <code>/setspecials here</code> in a topic that isn't a ticket.")
+		text := "📅 <b>Specials</b>\nChannel: " + or(set.ChannelAs, "not set") + "\nGroup: " + or(set.Where, "not set") +
+			"\n\n<b>Channel:</b> pick it below. Not listed? Make me an admin there, or post something if I already am, and try again. " +
+			"You can also send <code>/setspecials channel</code> with its @username or the link of any post.\n" +
+			"<b>Group:</b> <code>/setspecials group @yourgroup</code>\n<b>Topic for requests:</b> <code>/setspecials here</code> in a topic that isn't a ticket."
+		var buttons []plugin.Button
+		for _, ch := range p.h.Channels(ctx) {
+			b := plugin.Button{Text: "📢 " + short(ch.Title, 40), Data: fmt.Sprintf("chan:%d", ch.ID), NewRow: true}
+			if ch.ID == set.Channel {
+				b.Text, b.Style = "✅ "+short(ch.Title, 40), plugin.Green
+			}
+			buttons = append(buttons, b)
+		}
+		if _, err := p.h.Send(ctx, c.Msg.Chat.ID, threadOf(c.Msg), text, buttons...); err != nil {
+			p.h.Log().Warn("show settings", "err", err)
+		}
 		return
 	}
 	if err := p.updateSettings(ctx, func(s *settings) {
-		s.Channel, s.ChannelAs, s.Where, s.Thread = set.Channel, set.ChannelAs, set.Where, set.Thread
+		s.Where, s.Thread = set.Where, set.Thread
 	}); err != nil {
 		p.h.Reply(ctx, c.Msg, "⚠️ Could not save the setting.")
 		return
 	}
 	p.wakeUp()
 	p.h.Reply(ctx, c.Msg, reply)
+}
+
+// setChannel sets where specials are posted and says how that went (HTML).
+func (p *Plugin) setChannel(ctx context.Context, ref string) string {
+	id, name, err := p.h.Channel(ctx, ref)
+	if err != nil {
+		return "⚠️ " + esc(err.Error()) + "."
+	}
+	if p.updateSettings(ctx, func(s *settings) { s.Channel, s.ChannelAs = id, name }) != nil {
+		return "⚠️ Could not save the setting."
+	}
+	p.wakeUp()
+	return "✅ Specials are posted in <b>" + esc(name) + "</b>, 7 days before they start."
 }
 
 // staffPressed handles the buttons under requests and lists.
@@ -312,6 +341,9 @@ func (p *Plugin) staffPressed(ctx context.Context, c *plugin.Callback, action st
 	var err error
 	var s *Special
 	switch action {
+	case "chan":
+		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, p.setChannel(ctx, strconv.Itoa(n)))
+		return ""
 	case "ok":
 		s, err = p.decide(ctx, c, n, stateApproved, statePending, stateRejected)
 		if err == nil {
@@ -332,8 +364,15 @@ func (p *Plugin) staffPressed(ctx context.Context, c *plugin.Callback, action st
 		if s = p.special(ctx, n); s == nil || s.State != stateApproved && s.State != statePending {
 			return "That special isn't on any more."
 		}
-		_, _ = p.sendTopic(ctx, "Cancel "+title(s)+"? This can't be undone.",
-			plugin.Button{Text: "Yes, cancel it", Data: fmt.Sprintf("cancelok:%d", n)}, plugin.Button{Text: "Keep it", Data: fmt.Sprintf("keep:%d", n)})
+		ask := "Cancel " + title(s) + "? This can't be undone."
+		buttons := []plugin.Button{{Text: "Yes, cancel it", Style: plugin.Red, Data: fmt.Sprintf("cancelok:%d", n)}, {Text: "Keep it", Style: plugin.Green, Data: fmt.Sprintf("keep:%d", n)}}
+		if c.Elsewhere {
+			if _, err := p.h.Send(ctx, c.ChatID, 0, ask, buttons...); err != nil {
+				p.h.Log().Warn("ask to cancel", "err", err)
+			}
+			return ""
+		}
+		_, _ = p.sendTopic(ctx, ask, buttons...)
 		return "I asked to confirm in the specials topic"
 	case "keep":
 		_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "👍 The special stays on.")
@@ -350,7 +389,7 @@ func (p *Plugin) staffPressed(ctx context.Context, c *plugin.Callback, action st
 			return "That special is gone."
 		}
 		p.mu.Lock()
-		err = p.save(ctx, awaitKey(scopeStaff, c.UserID), await{N: n, At: p.h.Now()})
+		err = p.save(ctx, awaitKey(scopeStaff, c.UserID), await{N: n, At: p.h.Now(), Chat: c.ChatID})
 		p.mu.Unlock()
 		if err == nil {
 			_, _ = p.sendTopic(ctx, person(c.UserID, c.UserName)+", send the text to put above the channel post of "+title(s)+
@@ -401,7 +440,7 @@ func (p *Plugin) HandleGroup(ctx context.Context, m *models.Message) bool {
 		return false
 	}
 	defer p.lock(m.From.ID)()
-	if a := p.awaiting(ctx, scopeStaff, m.From.ID); a != nil && threadOf(m) == p.settings(ctx).Thread {
+	if a := p.awaiting(ctx, scopeStaff, m.From.ID); a != nil && a.Chat == m.Chat.ID && threadOf(m) == p.settings(ctx).Thread {
 		s, err := p.change(ctx, a.N, fText, text)
 		if err != nil {
 			p.h.Reply(ctx, m, err.Error())
@@ -412,7 +451,7 @@ func (p *Plugin) HandleGroup(ctx context.Context, m *models.Message) bool {
 		return true
 	}
 	d := p.draft(ctx, scopeStaff, m.From.ID)
-	if d == nil || d.Thread != threadOf(m) {
+	if d == nil || d.Chat != m.Chat.ID || d.Thread != threadOf(m) {
 		return false
 	}
 	p.answer(ctx, d, text)

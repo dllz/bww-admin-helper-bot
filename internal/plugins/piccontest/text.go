@@ -104,7 +104,7 @@ func buttons(e *Entry) []plugin.Button {
 		bs = append(bs, plugin.Button{Text: fmt.Sprintf("%d ⭐", i), Data: e.data("rate") + ":" + strconv.Itoa(i)})
 	}
 	if aicheck.Failed(e.Checks) {
-		bs = append(bs, plugin.Button{Text: "🔄 Check for AI again", Data: e.data("recheck"), NewRow: true})
+		bs = append(bs, plugin.Button{Text: "🔄 Check for AI again", Style: plugin.Blue, Data: e.data("recheck"), NewRow: true})
 	}
 	return bs
 }

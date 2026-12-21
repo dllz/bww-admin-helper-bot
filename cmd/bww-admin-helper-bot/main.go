@@ -68,7 +68,8 @@ func run() error {
 	var a *app.App
 	opts := []bot.Option{
 		bot.WithDefaultHandler(func(ctx context.Context, b *bot.Bot, u *models.Update) { a.Handle(ctx, b, u) }),
-		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage, models.AllowedUpdateCallbackQuery, models.AllowedUpdateInlineQuery}),
+		bot.WithAllowedUpdates(bot.AllowedUpdates{models.AllowedUpdateMessage, models.AllowedUpdateEditedMessage, models.AllowedUpdateCallbackQuery, models.AllowedUpdateInlineQuery,
+			models.AllowedUpdateMyChatMember, models.AllowedUpdateChannelPost}),
 		bot.WithErrorsHandler(func(err error) { log.Warn("telegram", "err", err) }),
 	}
 	if cfg.TelegramAPIURL != "" {
@@ -113,7 +114,7 @@ func run() error {
 	for name := range cfg.BWWHeaders {
 		headerNames = append(headerNames, name) // names only, never values
 	}
-	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "stats", cfg.StatsEnabled(),
+	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "admin_chats", a.AdminChats(), "stats", cfg.StatsEnabled(),
 		"stats_auth_headers", headerNames, "plugins", cfg.Plugins)
 	if cfg.StatsEnabled() && len(headerNames) == 0 {
 		log.Warn("BWW_API_URL is set but BWW_API_HEADERS is empty; the API will likely reject requests (Missing Header)")
@@ -212,15 +213,20 @@ func enablePlugins(a *app.App, cfg config.Config) error {
 }
 
 func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App, log *slog.Logger) {
-	for _, menu := range []struct {
+	type menu struct {
 		who      string
 		commands []models.BotCommand
 		scope    models.BotCommandScope
-	}{
+	}
+	menus := []menu{
 		{"public", a.PublicBotCommands(false), &models.BotCommandScopeDefault{}},
 		{"private", a.PublicBotCommands(true), &models.BotCommandScopeAllPrivateChats{}},
 		{"staff", a.StaffBotCommands(), &models.BotCommandScopeChat{ChatID: cfg.SupportChatID}},
-	} {
+	}
+	for _, id := range a.AdminChats() {
+		a.SetStaffMenu(ctx, id)
+	}
+	for _, menu := range menus {
 		if _, err := b.SetMyCommands(ctx, &bot.SetMyCommandsParams{Commands: menu.commands, Scope: menu.scope}); err != nil {
 			log.Warn("set commands", "menu", menu.who, "err", err)
 		}

@@ -61,6 +61,7 @@ type fakeTG struct {
 	canPost    bool                 // the bot may post in the channel
 	oldServer  bool                 // doesn't know <tg-time>
 	chat       *models.ChatFullInfo // what GetChat answers
+	menus      []any                // chats that got or lost a command menu
 }
 
 func (f *fakeTG) SendPhoto(_ context.Context, p *bot.SendPhotoParams) (*models.Message, error) {
@@ -108,6 +109,16 @@ func (f *fakeTG) EditMessageReplyMarkup(_ context.Context, p *bot.EditMessageRep
 }
 
 func (f *fakeTG) ID() int64 { return 1 }
+
+func (f *fakeTG) SetMyCommands(_ context.Context, p *bot.SetMyCommandsParams) (bool, error) {
+	f.menus = append(f.menus, p.Scope.(*models.BotCommandScopeChat).ChatID)
+	return true, nil
+}
+
+func (f *fakeTG) DeleteMyCommands(_ context.Context, p *bot.DeleteMyCommandsParams) (bool, error) {
+	f.menus = append(f.menus, "deleted")
+	return true, nil
+}
 
 func (f *fakeTG) GetChat(_ context.Context, p *bot.GetChatParams) (*models.ChatFullInfo, error) {
 	if f.chat == nil {
