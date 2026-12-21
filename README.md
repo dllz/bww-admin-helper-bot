@@ -149,7 +149,7 @@ the small interface in `internal/plugin`.
   - Whenever the coming specials change, the bot posts a ready `/extra #special` text with all of them in the specials topic. Copy it to
     your group: bots can't use each other's commands. `/specialtext` shows it again.
   - Names: a special can have a pattern (`Krissy's ...`), a theme (`any movie villain`) or a list of names to choose from. If the names are vague and the side notes mention names too, Groq compares them and the preview warns if they don't match. From 7 days
-    before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. Names too close to
+    before until the start, players book one name each with `/names`, `/specials` or the button on the channel post. An ordinary message like "I book Robin" works too, if the name is on the list. Names too close to
     a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
   - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
     buttons to cancel a special.

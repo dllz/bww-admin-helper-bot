@@ -889,3 +889,53 @@ func TestPickTheChannel(t *testing.T) {
 	x.staff("setspecials", "")
 	x.button(0, "✅ Origin")
 }
+
+func TestBookingInAnOrdinaryMessage(t *testing.T) {
+	x := setup(t)
+	r := &fakeReader{}
+	x.p.reader = r
+	if x.dm(6, "I book Robin for me") {
+		t.Fatal("there's nothing to book yet")
+	}
+	n := x.approved(5, template, "Santa\nSanta Claus\nRobin\nFrosty the Snowman")
+	start, _ := x.p.special(x.ctx, n).start()
+	x.h.now = start.Add(-4 * 24 * time.Hour)
+	reads := len(r.calls)
+	has := func(user int64) string {
+		if b := x.p.special(x.ctx, n).booking(user); b != nil {
+			return b.Name
+		}
+		return ""
+	}
+
+	relayed := len(x.h.relayed)
+	x.dm(6, "I book Robin for me\nhttps://t.me/c/1030085238/47444432\n\nSp is in 4 day so booking should be open")
+	if len(x.h.relayed) != relayed+1 || has(6) != "Robin" {
+		t.Fatalf("relayed %d, booked %q", len(x.h.relayed)-relayed, has(6))
+	}
+	x.want(x.last(6).text, "Robin</b> is yours")
+	x.dm(6, "book santa") // has one already: ask before replacing it
+	if x.button(6, "Book Santa"); has(6) != "Robin" {
+		t.Fatal("replaced without asking")
+	}
+
+	x.dm(7, "can i be robin pls")
+	x.want(x.last(7).text, "Robin</b> is already taken")
+	x.button(7, "Names for")
+	x.dm(7, "how do i book santa claus?")
+	if b := x.last(7).buttons; len(b) != 1 || b[0].Text != "🎭 Book Santa Claus" || has(7) != "" {
+		t.Fatalf("%+v, booked %q", b, has(7))
+	}
+	x.press(7, true, x.button(7, "Book Santa Claus"))
+	if has(7) != "Santa Claus" {
+		t.Fatal(has(7))
+	}
+	x.dm(8, "I want to book a name")
+	x.button(8, "Names for")
+	if x.dm(9, "I want to talk to an admin") {
+		t.Fatal("nothing to do with names")
+	}
+	if len(r.calls) != reads {
+		t.Fatal("ordinary chat was sent away")
+	}
+}

@@ -93,7 +93,89 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		p.answer(ctx, d, text)
 		return true
 	}
+	if read(text, "", p.h.Now()).labels < 3 && p.bookingMessage(ctx, m, text) {
+		return true
+	}
 	return p.offer(ctx, m, text)
+}
+
+const maxPick = 6 // names offered for one message
+
+var (
+	reBook   = regexp.MustCompile(`(?i)\b(?:book(?:ing)?|reserve|claim|dibs)\b`)
+	reWant   = regexp.MustCompile(`(?i)\b(?:want|take|be|have|get|mine|for me|pick|choose)\b`)
+	reUnsure = regexp.MustCompile(`(?i)\?|n['’]t\b|\b(?:how|why|when|who|what|if|not|dont|cant|cannot|cancel|remove|instead|or)\b`)
+	reLink   = regexp.MustCompile(`(?i)\b(?:https?://|t\.me/)\S+`)
+)
+
+// bookingMessage spots an ordinary message that asks for a name, like "I book Robin for me". A clear one
+// is booked, for others the names are offered as buttons. It uses no AI, and the message goes to the
+// ticket either way.
+func (p *Plugin) bookingMessage(ctx context.Context, m *models.Message, text string) bool {
+	text = reLink.ReplaceAllString(text, " ")
+	book := reBook.MatchString(text)
+	if !book && !reWant.MatchString(text) {
+		return false
+	}
+	var open []*Special
+	for _, s := range p.upcoming(ctx) {
+		if ok, _ := s.bookable(p.h.Now()); ok {
+			open = append(open, s)
+		}
+	}
+	if len(open) == 0 {
+		return false
+	}
+	type match struct {
+		s *Special
+		i int // in its list
+	}
+	var free []match
+	var taken []string
+	for _, s := range open {
+		for _, i := range s.mentioned(text) {
+			switch b := s.bookedBy(s.List[i]); {
+			case b == nil:
+				free = append(free, match{s, i})
+			case b.UserID == m.From.ID:
+				taken = append(taken, "<b>"+esc(b.Name)+"</b> is already yours.")
+			default:
+				taken = append(taken, "<b>"+esc(b.Name)+"</b> is already taken.")
+			}
+		}
+	}
+	if !book && len(free)+len(taken) == 0 {
+		return false // "I want" something else
+	}
+	p.h.Relay(ctx, m)
+	if len(free) == 1 && len(taken) == 0 && book && !reUnsure.MatchString(text) && free[0].s.booking(m.From.ID) == nil {
+		s, name := free[0].s, free[0].s.List[free[0].i]
+		player := strings.TrimSpace(m.From.FirstName + " " + m.From.LastName)
+		if p.bookName(ctx, m.From.ID, player, s.N, name) == "" {
+			return true
+		}
+	}
+	reply := "🎭 You can book names with me."
+	if len(taken) > 0 {
+		reply += "\n" + strings.Join(taken, "\n")
+	}
+	var buttons []plugin.Button
+	for _, f := range free[:min(len(free), maxPick)] {
+		label := "🎭 Book " + f.s.List[f.i]
+		if len(open) > 1 {
+			label += " · " + short(f.s.Title, 25)
+		}
+		buttons = append(buttons, plugin.Button{Text: label, Style: plugin.Green, Data: fmt.Sprintf("pick:%d:%d", f.s.N, f.i), NewRow: true})
+	}
+	if len(free) > 0 {
+		reply += "\nPress the button to book it. You can have one name per special, so it replaces the one you have."
+	} else {
+		for _, s := range open[:min(len(open), maxPick)] {
+			buttons = append(buttons, plugin.Button{Text: "🎭 Names for " + short(s.Title, 35), Style: plugin.Blue, Data: fmt.Sprintf("book:%d", s.N), NewRow: true})
+		}
+	}
+	p.send(ctx, m.From.ID, reply, buttons...)
+	return true
 }
 
 func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bool {

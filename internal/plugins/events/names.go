@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -255,6 +256,44 @@ func (s *Special) book(userID int64, player, typed string) (string, error) {
 	s.unbook(userID)
 	s.Booked = append(s.Booked, Booking{UserID: userID, Player: player, Name: name})
 	return name, nil
+}
+
+// bookedBy returns the booking of a name on the list, or nil if it's free.
+func (s *Special) bookedBy(name string) *Booking {
+	for i := range s.Booked {
+		if exactKey(s.Booked[i].Name) == exactKey(name) {
+			return &s.Booked[i]
+		}
+	}
+	return nil
+}
+
+// mentioned returns which names of the list are in a text, by their place in the list. A name that is
+// part of a longer one that is also there doesn't count: "Santa" in "Santa Claus".
+func (s *Special) mentioned(text string) []int {
+	keys := func(t string) string {
+		var out []string
+		for _, w := range strings.FieldsFunc(t, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune(",;:!?()\"/", r) }) {
+			if k := exactKey(w); k != "" {
+				out = append(out, k)
+			}
+		}
+		return " " + strings.Join(out, " ") + " "
+	}
+	in := keys(text)
+	order := make([]int, len(s.List))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return len(s.List[b]) - len(s.List[a]) })
+	var out []int
+	for _, i := range order {
+		if k := keys(s.List[i]); strings.TrimSpace(k) != "" && strings.Contains(in, k) {
+			in = strings.ReplaceAll(in, k, " | ")
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (s *Special) booking(userID int64) *Booking {
