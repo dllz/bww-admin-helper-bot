@@ -75,7 +75,7 @@ func (p *Plugin) requestPost(s *Special, channel string) (string, []plugin.Butto
 	}
 	out := head + "\nRequested by " + person(s.By, s.ByName) + "\n\n"
 	if s.Text != "" {
-		out += "<b>Text above the channel post:</b>\n" + esc(s.Text) + "\n\n"
+		out += "<b>Text above the channel post:</b>\n" + s.rich(fText, s.Text) + "\n\n"
 	}
 	out += s.post("", true)
 	switch {
@@ -105,7 +105,9 @@ func (p *Plugin) cmdNew(ctx context.Context, c *plugin.Call) {
 		return
 	}
 	defer p.lock(c.Msg.From.ID)()
-	p.begin(ctx, newDraft(scopeStaff, c.Msg), c.Args)
+	d := newDraft(scopeStaff, c.Msg)
+	d.addPremium(premiumEmojis(c.Msg, ""))
+	p.begin(ctx, d, c.Args)
 }
 
 func (p *Plugin) cmdList(ctx context.Context, c *plugin.Call) {
@@ -172,7 +174,7 @@ func (p *Plugin) cmdEdit(ctx context.Context, c *plugin.Call) {
 			"To use the emojis of a message: <code>/editspecial 3 emojis</code> with that message pasted below it.")
 		return
 	}
-	s, err := p.change(ctx, n, field, value)
+	s, err := p.change(ctx, n, field, value, premiumEmojis(c.Msg, field))
 	if err != nil {
 		p.h.Reply(ctx, c.Msg, err.Error())
 		return
@@ -181,7 +183,7 @@ func (p *Plugin) cmdEdit(ctx context.Context, c *plugin.Call) {
 }
 
 // change sets one field of a stored special.
-func (p *Plugin) change(ctx context.Context, n int, field, value string) (*Special, error) {
+func (p *Plugin) change(ctx context.Context, n int, field, value string, emojis map[string][]premium) (*Special, error) {
 	s, err := p.update(ctx, n, func(s *Special) error {
 		if s.State == stateCancelled || s.State == stateRejected {
 			return errors.New("That special is " + s.State + ".")
@@ -192,6 +194,7 @@ func (p *Plugin) change(ctx context.Context, n int, field, value string) (*Speci
 		if t, _ := s.start(); !p.h.Now().Before(t) {
 			return errors.New("That would be in the past.")
 		}
+		s.addPremium(emojis)
 		s.Rev++
 		s.RequestTries, s.ChannelTries = 0, 0
 		return nil
@@ -445,7 +448,7 @@ func (p *Plugin) HandleGroup(ctx context.Context, m *models.Message) bool {
 	}
 	defer p.lock(m.From.ID)()
 	if a := p.awaiting(ctx, scopeStaff, m.From.ID); a != nil && a.Chat == m.Chat.ID && threadOf(m) == p.settings(ctx).Thread {
-		s, err := p.change(ctx, a.N, fText, text)
+		s, err := p.change(ctx, a.N, fText, text, premiumEmojis(m, fText))
 		if err != nil {
 			p.h.Reply(ctx, m, err.Error())
 			return true
@@ -458,6 +461,7 @@ func (p *Plugin) HandleGroup(ctx context.Context, m *models.Message) bool {
 	if d == nil || d.Chat != m.Chat.ID || d.Thread != threadOf(m) {
 		return false
 	}
+	d.addPremium(premiumEmojis(m, d.Asked))
 	p.answer(ctx, d, text)
 	return true
 }

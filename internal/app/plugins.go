@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,9 +129,47 @@ func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, repl
 	msg, err := withRetry(ctx, send)
 	if oldServer(err) {
 		p.Text = reTime.ReplaceAllString(text, "")
+		msg, err = withRetry(ctx, send)
+	}
+	if refusedEmojis(err, p.Text) {
+		p.Text = reEmoji.ReplaceAllString(p.Text, "")
 		return withRetry(ctx, send)
 	}
 	return msg, err
+}
+
+// reEmoji matches the tags around custom emojis, which leaves the ordinary ones in them.
+var reEmoji = regexp.MustCompile(`</?tg-emoji[^>]*>`)
+
+// refusedEmojis reports whether a message may have been refused for its custom emojis, which only some
+// bots can use.
+func refusedEmojis(err error, text string) bool {
+	return errors.Is(err, bot.ErrorBadRequest) && !topicGone(err) && !notModified(err) && reEmoji.MatchString(text)
+}
+
+// lostEmojis reports whether Telegram left the custom emojis out of a message.
+func lostEmojis(text string, m *models.Message) bool {
+	return reEmoji.MatchString(text) && (m == nil || !slices.ContainsFunc(m.Entities, func(e models.MessageEntity) bool {
+		return e.Type == models.MessageEntityTypeCustomEmoji
+	}))
+}
+
+func (h *pluginHost) SendRich(ctx context.Context, chatID int64, threadID, messageID int, text string, buttons ...plugin.Button) (int, bool, error) {
+	if chatID == 0 {
+		chatID = h.app.cfg.SupportChatID
+	}
+	if messageID != 0 {
+		msg, err := h.editHTML(ctx, chatID, messageID, text, buttons)
+		return messageID, err == nil && lostEmojis(text, msg), err
+	}
+	msg, err := h.sendHTML(ctx, chatID, threadID, text, buttons)
+	if topicGone(err) {
+		return 0, false, plugin.ErrTopicGone
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return msg.ID, lostEmojis(text, msg), nil
 }
 
 // reTime matches the tags that show a time in the reader's own time zone.
@@ -143,14 +182,8 @@ func (h *pluginHost) Send(ctx context.Context, chatID int64, threadID int, text 
 	if chatID == 0 {
 		chatID = h.app.cfg.SupportChatID
 	}
-	msg, err := h.sendHTML(ctx, chatID, threadID, text, buttons)
-	if topicGone(err) {
-		return 0, plugin.ErrTopicGone
-	}
-	if err != nil {
-		return 0, err
-	}
-	return msg.ID, nil
+	id, _, err := h.SendRich(ctx, chatID, threadID, 0, text, buttons...)
+	return id, err
 }
 
 func (h *pluginHost) Channel(ctx context.Context, ref string) (int64, string, error) {
@@ -214,6 +247,12 @@ func buttonNames(buttons []plugin.Button) []string {
 }
 
 func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...plugin.Button) error {
+	_, err := h.editHTML(ctx, chatID, messageID, text, buttons)
+	return err
+}
+
+// editHTML replaces a message. It returns nil for the message if that already had this text.
+func (h *pluginHost) editHTML(ctx context.Context, chatID int64, messageID int, text string, buttons []plugin.Button) (*models.Message, error) {
 	if chatID == 0 {
 		chatID = h.app.cfg.SupportChatID
 	}
@@ -221,18 +260,22 @@ func (h *pluginHost) Edit(ctx context.Context, chatID int64, messageID int, text
 		ChatID: chatID, MessageID: messageID, Text: text, ParseMode: models.ParseModeHTML,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, ReplyMarkup: h.markup(buttons),
 	}
-	_, err := h.app.tg.EditMessageText(ctx, p)
+	msg, err := h.app.tg.EditMessageText(ctx, p)
 	if oldServer(err) {
 		p.Text = reTime.ReplaceAllString(text, "")
-		_, err = h.app.tg.EditMessageText(ctx, p)
+		msg, err = h.app.tg.EditMessageText(ctx, p)
+	}
+	if refusedEmojis(err, p.Text) {
+		p.Text = reEmoji.ReplaceAllString(p.Text, "")
+		msg, err = h.app.tg.EditMessageText(ctx, p)
 	}
 	if notModified(err) {
-		return nil
+		return nil, nil
 	}
 	if err == nil && chatID > 0 { // a private chat: keep the ticket's copy in step
-		h.app.mirrorEdit(ctx, chatID, messageID, text, true, buttonNames(buttons))
+		h.app.mirrorEdit(ctx, chatID, messageID, p.Text, true, buttonNames(buttons))
 	}
-	return err
+	return msg, err
 }
 
 func (h *pluginHost) Relay(ctx context.Context, m *models.Message) {

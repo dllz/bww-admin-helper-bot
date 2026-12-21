@@ -102,7 +102,10 @@ func (h *fakeHost) Send(context.Context, int64, int, string, ...plugin.Button) (
 }
 func (h *fakeHost) Channel(context.Context, string) (int64, string, error) { return 0, "", nil }
 func (h *fakeHost) Channels(context.Context) []plugin.Chat                 { return nil }
-func (h *fakeHost) CreateTopic(context.Context, string) (int, error)       { return 0, nil }
+func (h *fakeHost) SendRich(context.Context, int64, int, int, string, ...plugin.Button) (int, bool, error) {
+	return 0, false, nil
+}
+func (h *fakeHost) CreateTopic(context.Context, string) (int, error) { return 0, nil }
 func (h *fakeHost) PostPicture(context.Context, int, plugin.Picture, string, ...plugin.Button) (int, error) {
 	return 0, nil
 }

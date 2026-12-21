@@ -34,8 +34,9 @@ type await struct {
 
 // offer is a message that looked like a request, kept until the player says whether it was one.
 type offer struct {
-	Text string    `json:"text,omitempty"` // "" once answered
-	At   time.Time `json:"at"`
+	Text    string               `json:"text,omitempty"` // "" once answered
+	Premium map[string][]premium `json:"premium,omitempty"`
+	At      time.Time            `json:"at"`
 }
 
 func awaitKey(scope string, user int64) string {
@@ -90,6 +91,7 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		return true
 	}
 	if d := p.draft(ctx, scopeUser, user); d != nil {
+		d.addPremium(premiumEmojis(m, d.Asked))
 		p.answer(ctx, d, text)
 		return true
 	}
@@ -189,13 +191,16 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 		p.stopWaiting(ctx, scopeUser, user)
 		if d := p.draft(ctx, scopeUser, user); d != nil {
 			if args != "" {
+				d.addPremium(premiumEmojis(m, d.Asked))
 				p.answer(ctx, d, args)
 			} else {
 				p.askFor(ctx, d, d.Asked, "You're still filling in this one.")
 			}
 			return true
 		}
-		p.begin(ctx, newDraft(scopeUser, m), args)
+		d := newDraft(scopeUser, m)
+		d.addPremium(premiumEmojis(m, ""))
+		p.begin(ctx, d, args)
 	case "specials":
 		p.showList(ctx, user)
 	case "names":
@@ -253,7 +258,7 @@ func (p *Plugin) offer(ctx context.Context, m *models.Message, text string) bool
 		p.mu.Unlock()
 		return false
 	}
-	err := p.save(ctx, offerKey(m.From.ID), offer{Text: text, At: now})
+	err := p.save(ctx, offerKey(m.From.ID), offer{Text: text, Premium: premiumEmojis(m, ""), At: now})
 	p.mu.Unlock()
 	if err != nil {
 		return false
@@ -335,6 +340,7 @@ func (p *Plugin) offerPressed(ctx context.Context, c *plugin.Callback, yes bool)
 	}
 	_ = p.h.Edit(ctx, c.ChatID, c.MessageID, "📅 Here we go!")
 	d := &draft{Scope: scopeUser, User: c.UserID, UserName: c.UserName, Skipped: map[string]bool{}}
+	d.addPremium(o.Premium)
 	p.begin(ctx, d, o.Text)
 	return ""
 }

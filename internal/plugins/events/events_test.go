@@ -58,6 +58,7 @@ type fakeHost struct {
 	relayed    []string
 	channelErr error
 	goneTopic  int
+	noPremium  bool // the bot can't use custom emojis anywhere
 }
 
 func (h *fakeHost) Send(_ context.Context, chat int64, thread int, text string, b ...plugin.Button) (int, error) {
@@ -79,6 +80,14 @@ func (h *fakeHost) Send(_ context.Context, chat int64, thread int, text string, 
 func (h *fakeHost) Edit(_ context.Context, chat int64, id int, text string, b ...plugin.Button) error {
 	h.edits = append(h.edits, sent{chat: chat, id: id, text: text, buttons: b})
 	return nil
+}
+func (h *fakeHost) SendRich(ctx context.Context, chat int64, thread, id int, text string, b ...plugin.Button) (int, bool, error) {
+	lost := strings.Contains(text, "<tg-emoji") && (chat == channel || h.noPremium)
+	if id != 0 {
+		return id, lost, h.Edit(ctx, chat, id, text, b...)
+	}
+	id, err := h.Send(ctx, chat, thread, text, b...)
+	return id, lost && err == nil, err
 }
 func (h *fakeHost) SendPrivate(_ context.Context, user int64, text string, b ...plugin.Button) (int, error) {
 	h.private = append(h.private, sent{chat: user, text: text, buttons: b})

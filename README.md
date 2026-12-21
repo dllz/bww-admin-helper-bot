@@ -145,6 +145,8 @@ the small interface in `internal/plugin`.
   - Every request, also from staff, is posted in the specials topic and needs **✅ Approve** there. **📝 Add text** puts your
     own text above the channel post. `/editspecial <number> <field> <value>` changes a special, also after it's posted.
     The post keeps the emojis of the request; `/editspecial <number> emojis` with a message pasted below it takes over those of that message.
+    Bots can't use Premium emojis in a channel, so if there were any, staff get the post with them to paste over the channel post.
+    That needs Telegram Premium on the account that owns the bot, and for whoever pastes it.
   - An approved special is posted in the channel 7 days before it starts, or straight away if it's sooner. The post shows the time in
     the reader's own time zone with a countdown, and is updated when the special is changed or cancelled.
   - Whenever the coming specials change, the bot posts a ready `/extra #special` text with all of them in the specials topic. Copy it to

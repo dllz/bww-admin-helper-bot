@@ -193,6 +193,9 @@ type Host interface {
 	// Edit replaces the text (HTML) and buttons of a message the bot sent. No buttons removes them.
 	// chatID 0 is the support group.
 	Edit(ctx context.Context, chatID int64, messageID int, text string, buttons ...Button) error
+	// SendRich sends a message like Send, or replaces the one with messageID if that isn't 0. lost reports
+	// that the text has custom emojis (<tg-emoji>) and Telegram showed ordinary ones instead.
+	SendRich(ctx context.Context, chatID int64, threadID, messageID int, text string, buttons ...Button) (id int, lost bool, err error)
 	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
 	Relay(ctx context.Context, m *models.Message)
 	// IsAdmin reports whether the user may do admin things: everyone in the support group or another

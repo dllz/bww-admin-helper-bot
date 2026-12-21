@@ -334,7 +334,7 @@ func (p *Plugin) syncChannel(ctx context.Context, s *Special, now time.Time) {
 		if s.ChannelRev == s.Rev || s.ChannelTries >= maxTries {
 			return
 		}
-		err := p.h.Edit(ctx, s.Channel, s.ChannelMsg, p.channelPost(s), p.channelButtons(s)...)
+		_, lost, err := p.h.SendRich(ctx, s.Channel, 0, s.ChannelMsg, p.channelPost(s), p.channelButtons(s)...)
 		if err != nil {
 			p.h.Log().Warn("edit announcement", "special", s.N, "err", err)
 		}
@@ -346,6 +346,9 @@ func (p *Plugin) syncChannel(ctx context.Context, s *Special, now time.Time) {
 			}
 			return nil
 		})
+		if err == nil && lost && s.State == stateApproved {
+			p.offerPremium(ctx, s)
+		}
 		if after != nil && after.ChannelTries >= maxTries {
 			_, _ = p.sendTopic(ctx, fmt.Sprintf("⚠️ I couldn't update the channel post of special #%d (<b>%s</b>). Please change it by hand.", s.N, esc(s.Title)))
 		}
@@ -355,10 +358,10 @@ func (p *Plugin) syncChannel(ctx context.Context, s *Special, now time.Time) {
 		return
 	}
 	set := p.settings(ctx)
-	id, why := 0, "no channel is set. Use <code>/setspecials channel @yourchannel</code>"
+	id, lost, why := 0, false, "no channel is set. Use <code>/setspecials channel @yourchannel</code>"
 	if set.Channel != 0 {
 		var err error
-		if id, err = p.h.Send(ctx, set.Channel, 0, p.channelPost(s), p.channelButtons(s)...); err != nil {
+		if id, lost, err = p.h.SendRich(ctx, set.Channel, 0, 0, p.channelPost(s), p.channelButtons(s)...); err != nil {
 			p.h.Log().Warn("announce", "special", s.N, "err", err)
 			why = esc(err.Error())
 		}
@@ -366,7 +369,7 @@ func (p *Plugin) syncChannel(ctx context.Context, s *Special, now time.Time) {
 	if id == 0 && s.WarnedStaff {
 		return
 	}
-	_, _ = p.update(ctx, s.N, func(cur *Special) error {
+	after, _ := p.update(ctx, s.N, func(cur *Special) error {
 		if id == 0 {
 			cur.WarnedStaff = true
 		} else {
@@ -376,6 +379,8 @@ func (p *Plugin) syncChannel(ctx context.Context, s *Special, now time.Time) {
 	})
 	if id == 0 {
 		_, _ = p.sendTopic(ctx, fmt.Sprintf("⚠️ I couldn't post special #%d (<b>%s</b>) in the channel: %s. I'll keep trying.", s.N, esc(s.Title), why))
+	} else if lost && after != nil {
+		p.offerPremium(ctx, after)
 	}
 }
 
@@ -421,21 +426,27 @@ func (p *Plugin) postExtra(ctx context.Context, text string, left []*Special) er
 
 // sendTopic posts in the specials topic, which is made when it's needed.
 func (p *Plugin) sendTopic(ctx context.Context, text string, buttons ...plugin.Button) (int, error) {
+	id, _, err := p.sendTopicRich(ctx, text, buttons...)
+	return id, err
+}
+
+// sendTopicRich also reports whether custom emojis were lost.
+func (p *Plugin) sendTopicRich(ctx context.Context, text string, buttons ...plugin.Button) (id int, lost bool, err error) {
 	for attempt := 0; ; attempt++ {
 		thread, err := p.thread(ctx)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		id, err := p.h.Send(ctx, 0, thread, text, buttons...)
+		id, lost, err := p.h.SendRich(ctx, 0, thread, 0, text, buttons...)
 		if !errors.Is(err, plugin.ErrTopicGone) || attempt > 0 {
-			return id, err
+			return id, lost, err
 		}
 		if err := p.updateSettings(ctx, func(s *settings) {
 			if s.Thread == thread {
 				s.Thread = 0
 			}
 		}); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 }

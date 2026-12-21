@@ -46,6 +46,8 @@ type Details struct {
 
 	Icons map[string]string `json:"icons,omitempty"` // field -> the sender's emojis before its label
 	Tails map[string]string `json:"tails,omitempty"` // the same, after the date and time
+
+	Premium map[string][]premium `json:"premium,omitempty"` // field -> custom emojis on its line, in order
 }
 
 // start is when the special begins; ok is false while the date, time or zone is missing.

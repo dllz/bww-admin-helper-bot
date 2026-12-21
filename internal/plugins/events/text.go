@@ -33,9 +33,9 @@ func (d *Details) post(booking string, withList bool) string {
 		if tail := d.Tails[field]; tail != "" {
 			value += " " + tail
 		}
-		b.WriteString(esc(d.icon(field)) + label + " : " + esc(value) + "\n")
+		b.WriteString(d.rich(field, d.icon(field)+label+" : "+value) + "\n")
 	}
-	b.WriteString(esc(d.icon(fTitle)) + "Title: " + esc(d.Title) + "\n")
+	b.WriteString(d.rich(fTitle, d.icon(fTitle)+"Title: "+d.Title) + "\n")
 	line(fDate, "Date", niceDate(d.Date))
 	line(fTime, "Time", strings.TrimSpace(niceClock(d.Clock)+" "+d.Zone))
 	if t, ok := d.start(); ok {
@@ -87,7 +87,7 @@ func (p *Plugin) link(payload string) string {
 func (p *Plugin) channelPost(s *Special) string {
 	text := s.post("🎭 Book your name in "+p.atBot(), true)
 	if s.Text != "" {
-		text = esc(s.Text) + "\n\n" + text
+		text = s.rich(fText, s.Text) + "\n\n" + text
 	}
 	if s.State == stateCancelled {
 		text = "❌ <b>CANCELLED</b>\n\n" + text

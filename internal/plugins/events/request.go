@@ -398,7 +398,7 @@ func (p *Plugin) whenPosted(d *Details, channel, button string) string {
 func (p *Plugin) preview(d *draft, channel string) string {
 	text := "👀 <b>This is what I have:</b>\n\n"
 	if d.Text != "" {
-		text += esc(d.Text) + "\n\n"
+		text += d.rich(fText, d.Text) + "\n\n"
 	}
 	text += d.post("", true)
 	if !d.hasNames() {

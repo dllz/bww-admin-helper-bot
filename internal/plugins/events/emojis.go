@@ -83,11 +83,12 @@ func (d *Details) icon(field string) string {
 
 func (d *Details) setEmojis(value string) error {
 	if reNo.MatchString(value) {
-		d.Icons, d.Tails = nil, nil
+		d.Icons, d.Tails, d.Premium = nil, nil, nil
 		return nil
 	}
 	if !d.keepEmojis(value) {
 		return errors.New("I found no emojis there. Paste the whole message, with lines like <code>🎄 Mode : Mighty</code>.")
 	}
+	d.Premium = nil // those of the new message are added after this
 	return nil
 }
