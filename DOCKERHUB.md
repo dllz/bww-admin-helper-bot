@@ -74,7 +74,10 @@ volumes:
 | `DB_PATH` | | `/data/bot.db` | SQLite database file |
 | `TELEGRAM_API_URL` | | | A self-hosted Bot API server, if you run one |
 | `LOG_LEVEL` | | `INFO` | `DEBUG`, `INFO`, `WARN` or `ERROR` |
-| `PLUGINS` | | | Optional modules, comma-separated. `checkgames` adds weekly games checks (`/checkgames`, `/stopcheckgames`, `/lastgames`, `/checks`, `/setcheckgames`). `topgifs` lets each week's top 3 players choose a personal GIF and gives admins a ready `/addgif` command (`/topgifs`, `/topgifsnow`, `/settopgifs`, `/settopgifhere`, `/transfergif`, `/givegif`); top players can give their GIF to someone else |
+| `PLUGINS` | | | Optional modules, comma-separated. `checkgames` adds weekly games checks (`/checkgames`, `/stopcheckgames`, `/lastgames`, `/checks`, `/setcheckgames`). `topgifs` lets each week's top 3 players choose a personal GIF and gives admins a ready `/addgif` command (`/topgifs`, `/topgifsnow`, `/settopgifs`, `/settopgifhere`, `/transfergif`, `/givegif`); top players can give their GIF to someone else. `piccontest` runs picture contests with an AI check and ratings (`/startcontest`, `/stopcontest`, `/contestresults`) |
+| `OPENAI_API_KEY` | | | `piccontest`: check pictures for OpenAI's marks |
+| `GOOGLE_APPLICATION_CREDENTIALS` | | | `piccontest`: path in the container of a Google service account key (JSON) with access to Verify AI |
+| `GOOGLE_CLOUD_PROJECT` | | | `piccontest`: only if it isn't the key's own project |
 
 The greeting, the new-ticket auto-reply and your Werewolf group are **not** environment variables. Admins set them in Telegram, and they're stored in the database.
 

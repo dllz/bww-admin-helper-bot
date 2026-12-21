@@ -19,6 +19,11 @@ type Config struct {
 	LogLevel       string
 	Plugins        []string // optional modules, from PLUGINS=name,other
 
+	// Credentials for the piccontest plugin's AI checks. Each is optional.
+	OpenAIKey             string
+	GoogleCredentialsFile string // path of a service account key (JSON)
+	GoogleProject         string // only if it isn't the key's own project
+
 	BWWAPIURL     string            // empty disables stats
 	BWWHeaders    map[string]string // auth headers sent with every API request
 	StatsCacheTTL time.Duration
@@ -43,6 +48,10 @@ func Load(getenv func(string) string) (Config, error) {
 		NotePrefix:     get("NOTE_PREFIX", "//"),
 		LogLevel:       strings.ToUpper(get("LOG_LEVEL", "INFO")),
 		BWWAPIURL:      strings.TrimRight(get("BWW_API_URL", ""), "/"),
+
+		OpenAIKey:             get("OPENAI_API_KEY", ""),
+		GoogleCredentialsFile: get("GOOGLE_APPLICATION_CREDENTIALS", ""),
+		GoogleProject:         get("GOOGLE_CLOUD_PROJECT", ""),
 	}
 	for _, p := range strings.Split(getenv("PLUGINS"), ",") {
 		if p = strings.ToLower(strings.TrimSpace(p)); p != "" {

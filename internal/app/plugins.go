@@ -83,16 +83,20 @@ func (h *pluginHost) Reply(ctx context.Context, m *models.Message, text string) 
 	h.app.reply(ctx, m, text, true)
 }
 
-// markup turns plugin buttons into one row of inline buttons; their data starts with the plugin's name.
+// markup turns plugin buttons into inline buttons; their data starts with the plugin's name.
 func (h *pluginHost) markup(buttons []plugin.Button) models.ReplyMarkup {
 	if len(buttons) == 0 {
 		return nil
 	}
-	row := make([]models.InlineKeyboardButton, len(buttons))
+	rows := [][]models.InlineKeyboardButton{nil}
 	for i, b := range buttons {
-		row[i] = models.InlineKeyboardButton{Text: b.Text, CallbackData: h.name + ":" + b.Data}
+		if b.NewRow && i > 0 {
+			rows = append(rows, nil)
+		}
+		last := len(rows) - 1
+		rows[last] = append(rows[last], models.InlineKeyboardButton{Text: b.Text, CallbackData: h.name + ":" + b.Data})
 	}
-	return &models.InlineKeyboardMarkup{InlineKeyboard: [][]models.InlineKeyboardButton{row}}
+	return &models.InlineKeyboardMarkup{InlineKeyboard: rows}
 }
 
 func (h *pluginHost) sendHTML(ctx context.Context, chatID int64, threadID int, text string, buttons []plugin.Button) (*models.Message, error) {

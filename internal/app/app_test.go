@@ -53,6 +53,32 @@ type fakeTG struct {
 	inline     []*bot.AnswerInlineQueryParams
 	outsiders  map[int64]bool // not in the support group
 	lookups    int
+	photos     []*bot.SendPhotoParams
+	documents  []*bot.SendDocumentParams
+	pictureErr error
+	filePath   string // what GetFile answers
+	fileServer string
+}
+
+func (f *fakeTG) SendPhoto(_ context.Context, p *bot.SendPhotoParams) (*models.Message, error) {
+	if f.pictureErr != nil {
+		return nil, f.pictureErr
+	}
+	f.photos = append(f.photos, p)
+	return &models.Message{ID: f.id()}, nil
+}
+
+func (f *fakeTG) SendDocument(_ context.Context, p *bot.SendDocumentParams) (*models.Message, error) {
+	f.documents = append(f.documents, p)
+	return &models.Message{ID: f.id()}, nil
+}
+
+func (f *fakeTG) GetFile(_ context.Context, p *bot.GetFileParams) (*models.File, error) {
+	return &models.File{FileID: p.FileID, FilePath: f.filePath}, nil
+}
+
+func (f *fakeTG) FileDownloadLink(file *models.File) string {
+	return f.fileServer + "/file/botSECRET/" + file.FilePath
 }
 
 func (f *fakeTG) AnswerInlineQuery(_ context.Context, p *bot.AnswerInlineQueryParams) (bool, error) {

@@ -15,11 +15,13 @@ import (
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
 
+	"github.com/dllz/bww-admin-helper-bot/internal/aicheck"
 	"github.com/dllz/bww-admin-helper-bot/internal/app"
 	"github.com/dllz/bww-admin-helper-bot/internal/bww"
 	"github.com/dllz/bww-admin-helper-bot/internal/config"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugin"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/checkgames"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugins/piccontest"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/topgifs"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
@@ -98,7 +100,7 @@ func run() error {
 	if !me.SupportsInlineQueries {
 		log.Info("inline command search is off; to turn it on, send /setinline to @BotFather and restart the bot (/find works either way)")
 	}
-	if err := enablePlugins(a, cfg.Plugins); err != nil {
+	if err := enablePlugins(a, cfg); err != nil {
 		return err
 	}
 	a.StartTopicScan(ctx)
@@ -153,19 +155,44 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 }
 
 // available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
-var available = map[string]func() plugin.Plugin{
-	"checkgames": checkgames.New,
-	"topgifs":    topgifs.New,
+var available = map[string]func(config.Config) (plugin.Plugin, error){
+	"checkgames": func(config.Config) (plugin.Plugin, error) { return checkgames.New(), nil },
+	"topgifs":    func(config.Config) (plugin.Plugin, error) { return topgifs.New(), nil },
+	"piccontest": newPicContest,
 }
 
-func enablePlugins(a *app.App, names []string) error {
+// newPicContest sets up the AI checks there are credentials for.
+func newPicContest(cfg config.Config) (plugin.Plugin, error) {
+	var checkers []aicheck.Checker
+	if cfg.OpenAIKey != "" {
+		checkers = append(checkers, aicheck.NewOpenAI(cfg.OpenAIKey))
+	}
+	if cfg.GoogleCredentialsFile != "" {
+		key, err := os.ReadFile(cfg.GoogleCredentialsFile)
+		if err != nil {
+			return nil, fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS: %w", err)
+		}
+		g, err := aicheck.NewGoogle(key, cfg.GoogleProject)
+		if err != nil {
+			return nil, fmt.Errorf("GOOGLE_APPLICATION_CREDENTIALS: %w", err)
+		}
+		checkers = append(checkers, g)
+	}
+	return piccontest.New(checkers...), nil
+}
+
+func enablePlugins(a *app.App, cfg config.Config) error {
 	var ps []plugin.Plugin
-	for _, n := range names {
+	for _, n := range cfg.Plugins {
 		newPlugin, ok := available[n]
 		if !ok {
 			return fmt.Errorf("PLUGINS: unknown plugin %q", n)
 		}
-		ps = append(ps, newPlugin())
+		p, err := newPlugin(cfg)
+		if err != nil {
+			return fmt.Errorf("plugin %s: %w", n, err)
+		}
+		ps = append(ps, p)
 	}
 	return a.EnablePlugins(ps...)
 }

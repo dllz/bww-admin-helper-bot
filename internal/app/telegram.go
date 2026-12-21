@@ -26,6 +26,10 @@ type Telegram interface {
 	SendChatAction(ctx context.Context, p *bot.SendChatActionParams) (bool, error)
 	DeleteMessage(ctx context.Context, p *bot.DeleteMessageParams) (bool, error)
 	EditMessageReplyMarkup(ctx context.Context, p *bot.EditMessageReplyMarkupParams) (*models.Message, error)
+	SendPhoto(ctx context.Context, p *bot.SendPhotoParams) (*models.Message, error)
+	SendDocument(ctx context.Context, p *bot.SendDocumentParams) (*models.Message, error)
+	GetFile(ctx context.Context, p *bot.GetFileParams) (*models.File, error)
+	FileDownloadLink(f *models.File) string
 	AnswerInlineQuery(ctx context.Context, p *bot.AnswerInlineQueryParams) (bool, error)
 	AnswerCallbackQuery(ctx context.Context, p *bot.AnswerCallbackQueryParams) (bool, error)
 }

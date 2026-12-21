@@ -104,6 +104,27 @@ the small interface in `internal/plugin`.
   - `/topgifs` shows this week's top players and their choices. Other DMs still go to the player's ticket.
   - After an update the bot doesn't invite anyone straight away; the first round is the next scheduled one.
 
+- `piccontest`: a picture contest with an AI check and ratings.
+  - `/startcontest <title>` (admins) opens a contest and a new topic for it. `/startcontest 7d <title>` also closes it
+    after 7 days. The bot answers with a text you can post for the players.
+  - While a contest is open and a player sends the bot a picture, it asks whether to enter it. **✅ Enter it** puts it in the
+    contest. **✖️ No, it's for the team** sends it to their ticket as usual, and so does not answering for 10 minutes.
+    Each player can have one picture in; they can withdraw it and enter another. `/contest` tells them about the contest.
+  - Entered pictures are checked for signs of AI and posted in the contest's topic with the result and buttons from 1 to 5.
+    Everyone in the support group can rate each picture once, change it, or take it back by pressing the same number.
+    If a check failed, a button repeats it.
+  - `/contestresults` shows the ranking. `/stopcontest` (admins) closes the contest and posts the ranking in its topic.
+  - The AI checks. Each is optional, and pictures are only sent to the companies you set up (players are told which):
+
+    | Check | Finds | Needs |
+    | --- | --- | --- |
+    | OpenAI | Pictures made with OpenAI's own tools (Content Credentials, SynthID watermark) | `OPENAI_API_KEY` |
+    | Google Verify AI | How likely it is AI-made by any model, and Content Credentials | `GOOGLE_APPLICATION_CREDENTIALS`, and [access from Google](https://docs.cloud.google.com/gemini/platform/models/safety/verify-ai) |
+    | File | AI labels in the file, from Adobe, Midjourney, Stable Diffusion and others; not verified | nothing |
+
+  - A picture with no signs of AI can still be AI-made, and a check can be wrong. The bot only shows what it found; it
+    never rejects an entry. Telegram strips labels from pictures sent as a photo, so sending them as a file gives a better check.
+
 **Finding commands**
 - `/find <words>` (or `/help <words>`) searches the staff commands by name, description and related words, so
   `/find cancel` finds `/stopcheckgames`. Small typos are fine.
@@ -203,6 +224,7 @@ go test -race ./...
 | `internal/app` | update routing, ticket relay, staff commands, stats commands, topic takeover |
 | `internal/store` | SQLite: tickets, bans, message links, migrations |
 | `internal/bww` | Black Werewolf API client (cache, timeouts, circuit breaker) |
+| `internal/aicheck` | AI checks for pictures (OpenAI, Google, labels in the file) |
 | `internal/format` | HTML messages |
 | `internal/config` | environment settings |
 | `internal/plugin` | the plugin interface |

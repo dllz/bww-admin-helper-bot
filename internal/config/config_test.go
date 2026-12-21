@@ -38,6 +38,14 @@ func TestLoad(t *testing.T) {
 	}
 }
 
+func TestAICheckCredentials(t *testing.T) {
+	c, err := Load(env(map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "-1001", "OPENAI_API_KEY": " k ",
+		"GOOGLE_APPLICATION_CREDENTIALS": "/data/google.json"}))
+	if err != nil || c.OpenAIKey != "k" || c.GoogleCredentialsFile != "/data/google.json" || c.GoogleProject != "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
 func TestBadValues(t *testing.T) {
 	_, err := Load(env(map[string]string{"BOT_TOKEN": "x", "SUPPORT_CHAT_ID": "abc", "BWW_API_HEADERS": "nope"}))
 	if err == nil {

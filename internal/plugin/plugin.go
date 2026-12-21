@@ -77,8 +77,15 @@ type CallbackHandler interface {
 // Button is an inline button. Data comes back in Callback.Data when it is pressed
 // (at most 50 bytes; the host adds the plugin's name in front).
 type Button struct {
-	Text string
-	Data string
+	Text   string
+	Data   string
+	NewRow bool // start a new row of buttons with this one
+}
+
+// Picture is a picture that is already on Telegram.
+type Picture struct {
+	FileID string
+	AsFile bool // it was sent as a file, not as a photo
 }
 
 // Callback is one press of a plugin's button.
@@ -95,6 +102,9 @@ type Callback struct {
 // ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
 var ErrCannotMessage = errors.New("the user hasn't started the bot or has blocked it")
 
+// ErrTopicGone is returned by PostPicture when the topic was deleted.
+var ErrTopicGone = errors.New("the topic was deleted")
+
 // KV is a plugin's private key/value store.
 type KV interface {
 	Get(ctx context.Context, key string) (value string, ok bool, err error)
@@ -110,6 +120,15 @@ type Host interface {
 	Reply(ctx context.Context, m *models.Message, text string)
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
 	Post(ctx context.Context, threadID int, text string, buttons ...Button) error
+	// CreateTopic opens a topic in the support group that isn't anyone's ticket and returns its thread ID.
+	// The name can't contain an @username or a user ID, because the bot links such topics to that user.
+	CreateTopic(ctx context.Context, name string) (int, error)
+	// PostPicture posts a picture in a topic of the support group and returns the message's ID. HTML caption.
+	PostPicture(ctx context.Context, threadID int, pic Picture, caption string, buttons ...Button) (int, error)
+	// EditCaption replaces the caption (HTML) and buttons of a picture from PostPicture.
+	EditCaption(ctx context.Context, messageID int, caption string, buttons ...Button) error
+	// Download fetches a file from Telegram, which allows bots at most 20 MB.
+	Download(ctx context.Context, fileID string) ([]byte, error)
 	// SendPrivate sends an HTML message to a user's private chat with the bot and returns its ID
 	// (for Edit). A copy is shown in the user's ticket, if they have one, so staff can see it.
 	SendPrivate(ctx context.Context, userID int64, text string, buttons ...Button) (int, error)
