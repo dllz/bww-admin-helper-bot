@@ -122,6 +122,9 @@ func (a *App) onMessage(ctx context.Context, m *models.Message) {
 		return
 	}
 	a.seeChat(ctx, m.Chat)
+	if m.PinnedMessage != nil {
+		a.pluginPinned(ctx, m)
+	}
 	switch {
 	case m.Chat.Type == models.ChatTypePrivate:
 		a.onPrivate(ctx, m)
@@ -130,7 +133,7 @@ func (a *App) onMessage(ctx context.Context, m *models.Message) {
 	case a.isCommandChat(m.Chat.ID):
 		a.onCommandChat(ctx, m)
 	case m.Chat.Type == models.ChatTypeGroup || m.Chat.Type == models.ChatTypeSupergroup:
-		if name, args, ok := command(m.Text, a.botUsername); ok && !a.publicCommand(ctx, m, name, args) {
+		if name, args, ok := command(m.Text, a.botUsername); ok && !a.gameGroupCommand(ctx, m, name, args) && !a.publicCommand(ctx, m, name, args) {
 			a.statsCommand(ctx, m, name, args, m.Chat.ID, 0)
 		}
 	}

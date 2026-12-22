@@ -69,7 +69,7 @@ Run this bot with the same bot token and point it at the same group. Existing to
 
 Livegram's bans are not imported.
 
-**Plugins** (optional, enable with `PLUGINS=name,other`)
+**Plugins** (optional, enable with `PLUGINS=name,other`, or `PLUGINS=all` for every plugin, also ones added in later versions)
 
 Group-specific features live in plugins under `internal/plugins/`, kept out of the core. Each
 plugin gets its own staff commands, background work and private key/value storage through
@@ -173,11 +173,26 @@ the small interface in `internal/plugin`.
     a taken one are refused. `/specialnames <number>` shows who booked what, and `/removename <number> <name>` frees one.
   - `/booked` in the game group posts who booked which name, for when the game starts. It takes the special that is starting, or the
     next one. If the special has a list of names, it also shows which are still free, and so does `/specialnames`. Anyone in the group can use it, and it doesn't ping the players.
+  - Reminders: 30 minutes before a special the bot tags the admins in the admin chats (or in General if there are none), and 25 minutes
+    before it posts a reminder for the players in the game group (`/setgroup`) and pins it until the start. It tags the Telegram admins of the
+    admin chat, and those of the game group who are in the admin chat. If the special is moved or cancelled, the reminder says so and is unpinned.
   - `/specials` lists what's coming, for players in private and in groups. In the support group it also shows open requests and has
     buttons to cancel a special.
   - Setup: make the bot an admin of the channel with the right to post and edit messages, then pick it with `/setspecials` and run
     `/setspecials group @yourgroup` (suggested for "Where"). `/setspecials here` picks the topic; otherwise the bot makes one.
   - With a self-hosted Bot API server that is too old for Telegram's date format, posts show the time in UTC instead.
+
+- `pinner`: keeps a message pinned in the game group or an admin chat, also when something else is pinned.
+  - `/autopin 2h` as a reply to a message pins it that long: `30m`, `2h`, `3d`, `1w`, `#3` (until special 3 starts, also if it's moved),
+    `contest` or the contest's name (until the picture contest ends) or `forever`. Without a time you pick from buttons. Only the team can use it, players get no answer.
+  - From the support group or an admin chat, `/autopin <link of a message> 2h` does the same for a message elsewhere.
+  - When something else is pinned over it, that gets its turn and then the earlier message is back. The game's list of players stays until
+    joining ends; any other message until the running game ends, or for an hour if there's no game. Pins from before yours come back after it.
+  - `/autopin` shows what's pinned, with buttons to stop. `/autopin off` stops the newest, or the one you reply to. Unpinning by hand
+    doesn't: the bot puts it back.
+  - Without a pin of the team, the bot leaves other pins alone.
+  - The bot must be an admin with the right to pin messages. It looks for new pins every 20 seconds, because Telegram doesn't tell bots
+    what other bots do. Seeing whether a game is running needs the stats API; without it, everything else is pinned for an hour.
 
 **Free text in forms** (optional, `GROQ_API_KEY`)
 

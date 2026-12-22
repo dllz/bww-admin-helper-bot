@@ -119,6 +119,15 @@ func (p *Plugin) FollowSpecials(f SpecialFunc) { p.specials = f }
 // FollowsSpecials reports whether contests can end with a special.
 func (p *Plugin) FollowsSpecials() bool { return p.specials != nil }
 
+// Running returns the contest that is open now. ends is zero if staff close it by hand.
+func (p *Plugin) Running(ctx context.Context) (id int, title string, ends time.Time, open bool) {
+	c := p.contest(ctx)
+	if !c.open(p.h.Now()) {
+		return 0, "", ends, false
+	}
+	return c.ID, c.Title, c.Ends, true
+}
+
 // Name implements plugin.Plugin.
 func (p *Plugin) Name() string { return "piccontest" }
 

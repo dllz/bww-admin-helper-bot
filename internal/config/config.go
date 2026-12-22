@@ -17,7 +17,7 @@ type Config struct {
 	TelegramAPIURL string
 	NotePrefix     string
 	LogLevel       string
-	Plugins        []string // optional modules, from PLUGINS=name,other
+	Plugins        []string // optional modules, from PLUGINS=name,other; "all" is every one
 
 	// Credentials for the piccontest plugin's AI checks. Each is optional.
 	OpenAIKey             string

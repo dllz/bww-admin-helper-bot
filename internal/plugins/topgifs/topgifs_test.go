@@ -51,7 +51,10 @@ func (k *memKV) List(_ context.Context, prefix string) (map[string]string, error
 	return out, nil
 }
 
-type fakeStats struct{ group *bww.Group }
+type fakeStats struct {
+	plugin.Stats
+	group *bww.Group
+}
 
 func (s *fakeStats) PlayerStats(context.Context, int64) (*bww.PlayerStats, error) { return nil, nil }
 func (s *fakeStats) Player(_ context.Context, id int64) (*bww.Player, error) {
@@ -85,19 +88,20 @@ type edited struct {
 }
 
 type fakeHost struct {
-	kv       *memKV
-	stats    *fakeStats
-	now      time.Time
-	replies  []string
-	posts    []post
-	dms      map[int64][]string
-	buttons  map[int64][]plugin.Button // buttons on each user's last DM
-	unreach  map[int64]bool
-	edits    []edited
-	relayed  []int
-	replies2 []reply
-	admins   map[int64]bool
-	nextID   int
+	plugin.Host // for the methods this plugin doesn't use
+	kv          *memKV
+	stats       *fakeStats
+	now         time.Time
+	replies     []string
+	posts       []post
+	dms         map[int64][]string
+	buttons     map[int64][]plugin.Button // buttons on each user's last DM
+	unreach     map[int64]bool
+	edits       []edited
+	relayed     []int
+	replies2    []reply
+	admins      map[int64]bool
+	nextID      int
 }
 
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {

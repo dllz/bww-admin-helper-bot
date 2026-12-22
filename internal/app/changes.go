@@ -34,6 +34,11 @@ var changes = []change{
 		"a players chat with the bot is now one message in the ticket that gets edited, so you only get a notification for the first one",
 		"that one comes without sound, telegram doesnt let bots skip it completely. careful, /delete on it removes the whole chat for the player",
 	}},
+	{5, []string{
+		"reply /autopin to a message in the game group or admin chat and it stays pinned for as long as you pick, like 2h, 3d, until a special starts or till the contest ends",
+		"if something else gets pinned it comes back after. player list goes when joining ends, other stuff after the game or an hour",
+		"30 min before a special i tag you all in the admin chat, 25 min before the players get a pinned reminder in the group",
+	}},
 }
 
 type change struct {

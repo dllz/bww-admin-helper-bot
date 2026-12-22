@@ -59,6 +59,11 @@ type Special struct {
 	RequestTries int   `json:"request_tries,omitempty"` // failed edits since the last change
 	ChannelTries int   `json:"channel_tries,omitempty"`
 	WarnedStaff  bool  `json:"warned,omitempty"`
+
+	// The start (Unix time) that the reminders were sent for, and the one for players while it's pinned.
+	AdminsFor  int64     `json:"admins_for,omitempty"`
+	PlayersFor int64     `json:"players_for,omitempty"`
+	Reminder   *reminder `json:"reminder,omitempty"`
 }
 
 // Start returns the title and start of a special that is approved or waiting for approval.
@@ -110,6 +115,7 @@ type Plugin struct {
 	users  sync.Map       // user ID -> *sync.Mutex; one message or press of a person at a time
 	topic  sync.Mutex     // held while the specials topic is made
 	wake   chan struct{}
+	pins   Pins // nil without the pinner plugin
 }
 
 // New returns the plugin. reader may be nil.
@@ -294,6 +300,7 @@ func (p *Plugin) Process(ctx context.Context) {
 		}
 		p.syncRequest(ctx, s)
 		p.syncChannel(ctx, s, now)
+		p.remind(ctx, s, now)
 	}
 	p.syncExtra(ctx)
 }

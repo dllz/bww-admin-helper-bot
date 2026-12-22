@@ -62,6 +62,8 @@ type fakeTG struct {
 	oldServer  bool                 // doesn't know <tg-time>
 	chat       *models.ChatFullInfo // what GetChat answers
 	menus      []any                // chats that got or lost a command menu
+	unpins     []int
+	admins     map[int64][]int64 // chat -> its Telegram admins
 }
 
 func (f *fakeTG) SendPhoto(_ context.Context, p *bot.SendPhotoParams) (*models.Message, error) {
@@ -229,6 +231,19 @@ func (f *fakeTG) ReopenForumTopic(_ context.Context, p *bot.ReopenForumTopicPara
 func (f *fakeTG) PinChatMessage(_ context.Context, p *bot.PinChatMessageParams) (bool, error) {
 	f.pins = append(f.pins, p.MessageID)
 	return true, nil
+}
+
+func (f *fakeTG) UnpinChatMessage(_ context.Context, p *bot.UnpinChatMessageParams) (bool, error) {
+	f.unpins = append(f.unpins, p.MessageID)
+	return true, nil
+}
+
+func (f *fakeTG) GetChatAdministrators(_ context.Context, p *bot.GetChatAdministratorsParams) ([]models.ChatMember, error) {
+	var out []models.ChatMember
+	for _, id := range f.admins[p.ChatID.(int64)] {
+		out = append(out, models.ChatMember{Administrator: &models.ChatMemberAdministrator{User: models.User{ID: id, IsBot: id == 1}}})
+	}
+	return out, nil
 }
 
 func (f *fakeTG) GetChatMember(_ context.Context, p *bot.GetChatMemberParams) (*models.ChatMember, error) {

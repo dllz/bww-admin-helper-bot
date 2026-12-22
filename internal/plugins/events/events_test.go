@@ -40,7 +40,10 @@ type sent struct {
 	buttons []plugin.Button
 }
 
-const channel = int64(-100777)
+const (
+	channel   = int64(-100777)
+	gameGroup = int64(-100888)
+)
 
 // fakeHost records what the plugin does. Unused methods panic through the nil Host.
 type fakeHost struct {
@@ -59,6 +62,10 @@ type fakeHost struct {
 	channelErr error
 	goneTopic  int
 	noPremium  bool // the bot can't use custom emojis anywhere
+	adminChats []int64
+	admins     int
+	pinned     []int
+	unpinned   []int
 }
 
 func (h *fakeHost) Send(_ context.Context, chat int64, thread int, text string, b ...plugin.Button) (int, error) {
@@ -118,6 +125,8 @@ func (h *fakeHost) RelayToTeam(ctx context.Context, m *models.Message) { h.Relay
 func (h *fakeHost) Show(context.Context, *models.Message)              {}
 func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool           { return id >= 90 }
 func (h *fakeHost) BotUsername() string                                { return "originhelperbot" }
+func (h *fakeHost) WerewolfGroup() int64                               { return gameGroup }
+func (h *fakeHost) AdminChats() []int64                                { return h.adminChats }
 func (h *fakeHost) Data() plugin.KV                                    { return h.kv }
 func (h *fakeHost) Log() *slog.Logger                                  { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 func (h *fakeHost) Now() time.Time                                     { return h.now }

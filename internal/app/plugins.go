@@ -404,13 +404,15 @@ func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
 	default:
 		return
 	}
-	private := chatID == q.From.ID
+	private, players := chatID == q.From.ID, false
 	if private {
 		if ban, _ := a.st.GetBan(ctx, q.From.ID); ban != nil {
 			return
 		}
 	} else if chatID != a.cfg.SupportChatID && !a.isCommandChat(chatID) {
-		return
+		if players = a.inGameGroup(chatID, name); !players {
+			return
+		}
 	}
 	if private && name == captchaName {
 		notice = a.captchaPressed(ctx, q.From.ID, msgID, data)
@@ -427,7 +429,7 @@ func (a *App) onCallback(ctx context.Context, q *models.CallbackQuery) {
 		}
 		notice = ch.HandleCallback(ctx, &plugin.Callback{
 			Data: data, UserID: q.From.ID, UserName: fullName(&q.From), ChatID: chatID, MessageID: msgID,
-			Private: private, InSupportGroup: !private, Elsewhere: a.isCommandChat(chatID),
+			Private: private, InSupportGroup: !private && !players, Elsewhere: a.isCommandChat(chatID),
 		})
 		return
 	}

@@ -2,7 +2,7 @@
 //
 // A plugin adds staff commands in the support group and may run background work.
 // It keeps its own data in a key/value store namespaced to the plugin, so it never
-// touches the core database schema. Plugins are enabled per deployment with PLUGINS=name,other.
+// touches the core database schema. Plugins are enabled per deployment with PLUGINS=name,other or PLUGINS=all.
 package plugin
 
 import (
@@ -38,7 +38,10 @@ type Command struct {
 	Confirm     bool // picking it in the command search shows its Help instead of running it at once
 	// SupportOnly: it only works in the support group, so other staff groups don't list it.
 	SupportOnly bool
-	Handle      func(ctx context.Context, c *Call)
+	// GameGroup: staff can use it in the group set with /setgroup too, and press the plugin's buttons there.
+	// It isn't in that group's "/" menu, and others who use it get no answer.
+	GameGroup bool
+	Handle    func(ctx context.Context, c *Call)
 }
 
 // Call is one use of a command.
@@ -68,6 +71,8 @@ type Stats interface {
 	Group(ctx context.Context, chatID int64) (*bww.Group, error)
 	// GamesSince counts a group's games per player. It may take a minute or more for long periods.
 	GamesSince(ctx context.Context, chatID int64, since time.Time) (*bww.GroupGames, error)
+	// LiveGame returns the running game, or nil when there is none. It can be half a minute old.
+	LiveGame(ctx context.Context, chatID int64) (*bww.LiveGame, error)
 }
 
 // PrivateHandler is implemented by plugins that want to see private messages to the bot
@@ -87,6 +92,12 @@ type CallbackHandler interface {
 // group outside ticket topics, or in another staff group. Return true if the message was for the plugin.
 type GroupHandler interface {
 	HandleGroup(ctx context.Context, m *models.Message) bool
+}
+
+// PinHandler is implemented by plugins that want to know when someone pins a message in a group other than
+// the support group. Telegram doesn't tell bots about pins by other bots; see Host.PinnedMessage for those.
+type PinHandler interface {
+	HandlePinned(ctx context.Context, chatID int64, pinned *models.Message)
 }
 
 // FormHolder is implemented by plugins that ask people questions and take their next message as the answer.
@@ -171,6 +182,7 @@ type Callback struct {
 	Private        bool // in the presser's private chat with the bot
 	InSupportGroup bool // or in another staff group
 	Elsewhere      bool // in another staff group, see Call.Elsewhere
+	// All three are false in the game group, where anyone can press it, see Command.GameGroup.
 }
 
 // ErrCannotMessage is returned by SendPrivate when the user hasn't started the bot or blocked it.
@@ -178,6 +190,9 @@ var ErrCannotMessage = errors.New("the user hasn't started the bot or has blocke
 
 // ErrTopicGone is returned by PostPicture and Send when the topic was deleted.
 var ErrTopicGone = errors.New("the topic was deleted")
+
+// ErrMessageGone is returned by Pin and Unpin when the message was deleted.
+var ErrMessageGone = errors.New("the message was deleted")
 
 // KV is a plugin's private key/value store.
 type KV interface {
@@ -215,6 +230,13 @@ type Host interface {
 	// DeletePost removes a message of the bot from the support group. Telegram may refuse it for messages
 	// older than 48 hours when the bot isn't allowed to delete messages there.
 	DeletePost(ctx context.Context, messageID int) error
+	// Pin pins a message in any chat. quiet leaves out the notification to its members.
+	Pin(ctx context.Context, chatID int64, messageID int, quiet bool) error
+	// Unpin unpins one message.
+	Unpin(ctx context.Context, chatID int64, messageID int) error
+	// PinnedMessage is the pinned message Telegram shows in a chat, or nil. If several are pinned it's the
+	// one that was sent last, no matter when it was pinned.
+	PinnedMessage(ctx context.Context, chatID int64) (*models.Message, error)
 	// Download fetches a file from Telegram, which allows bots at most 20 MB.
 	Download(ctx context.Context, fileID string) ([]byte, error)
 	// SendPrivate sends an HTML message to a user's private chat with the bot and returns its ID
@@ -249,6 +271,13 @@ type Host interface {
 	IsAdmin(ctx context.Context, userID int64) bool
 	// BotUsername is this bot's @username, without the @.
 	BotUsername() string
+	// AdminChats are the other staff groups, set with /setadminchat.
+	AdminChats() []int64
+	// Admins are the people to call in a staff group (0 is the support group): its Telegram admins, and those
+	// of the Werewolf group who are in it.
+	Admins(ctx context.Context, chatID int64) []models.User
+	// ChatID turns what ChatRef returns into a chat's ID. The error is fit to show to staff.
+	ChatID(ctx context.Context, ref string) (int64, error)
 	// WerewolfGroup is the group set with /setgroup (0 if not set).
 	WerewolfGroup() int64
 	TicketByThread(ctx context.Context, threadID int) (*Ticket, error)

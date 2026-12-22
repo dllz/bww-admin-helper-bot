@@ -52,6 +52,7 @@ func (k *memKV) List(_ context.Context, prefix string) (map[string]string, error
 }
 
 type fakeStats struct {
+	plugin.Stats
 	total int
 	games *bww.GroupGames
 	since time.Time
@@ -81,13 +82,14 @@ type post struct {
 }
 
 type fakeHost struct {
-	kv      *memKV
-	stats   *fakeStats
-	now     time.Time
-	replies []string
-	posts   []post
-	tickets map[int64]*plugin.Ticket
-	group   int64
+	plugin.Host // for the methods this plugin doesn't use
+	kv          *memKV
+	stats       *fakeStats
+	now         time.Time
+	replies     []string
+	posts       []post
+	tickets     map[int64]*plugin.Ticket
+	group       int64
 }
 
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {

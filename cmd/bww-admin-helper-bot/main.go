@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/checkgames"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/events"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/piccontest"
+	"github.com/dllz/bww-admin-helper-bot/internal/plugins/pinner"
 	"github.com/dllz/bww-admin-helper-bot/internal/plugins/topgifs"
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
@@ -116,7 +118,7 @@ func run() error {
 		headerNames = append(headerNames, name) // names only, never values
 	}
 	log.Info("started", "bot", me.Username, "support_chat", cfg.SupportChatID, "admin_chats", a.AdminChats(), "stats", cfg.StatsEnabled(),
-		"stats_auth_headers", headerNames, "plugins", cfg.Plugins)
+		"stats_auth_headers", headerNames, "plugins", pluginNames(cfg.Plugins))
 	if cfg.StatsEnabled() && len(headerNames) == 0 {
 		log.Warn("BWW_API_URL is set but BWW_API_HEADERS is empty; the API will likely reject requests (Missing Header)")
 	}
@@ -158,13 +160,36 @@ func checkSupportChat(ctx context.Context, b *bot.Bot, chatID, botID int64) erro
 	return nil
 }
 
-// available lists the optional plugins this build knows. Enable them with PLUGINS=name,other.
-// reader reads free text in their forms and may be nil.
-var available = map[string]func(cfg config.Config, reader extract.Reader) (plugin.Plugin, error){
-	"checkgames": func(config.Config, extract.Reader) (plugin.Plugin, error) { return checkgames.New(), nil },
-	"topgifs":    func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return topgifs.New(r), nil },
-	"piccontest": newPicContest,
-	"events":     func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return events.New(r), nil },
+// newPlugin makes a plugin. reader reads free text in its forms and may be nil.
+type newPlugin func(cfg config.Config, reader extract.Reader) (plugin.Plugin, error)
+
+type namedPlugin struct {
+	name string
+	new  newPlugin
+}
+
+// available lists the optional plugins this build knows. Enable them with PLUGINS=name,other, or all of them,
+// also ones added later, with PLUGINS=all. The order counts: a player's message goes to the first that wants it.
+var available = []namedPlugin{
+	{"checkgames", func(config.Config, extract.Reader) (plugin.Plugin, error) { return checkgames.New(), nil }},
+	{"topgifs", func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return topgifs.New(r), nil }},
+	{"piccontest", newPicContest},
+	{"events", func(_ config.Config, r extract.Reader) (plugin.Plugin, error) { return events.New(r), nil }},
+	{"pinner", func(config.Config, extract.Reader) (plugin.Plugin, error) { return pinner.New(), nil }},
+}
+
+const allPlugins = "all"
+
+// pluginNames is what PLUGINS stands for: the names in it, or every plugin if one of them is "all".
+func pluginNames(names []string) []string {
+	if !slices.Contains(names, allPlugins) {
+		return names
+	}
+	var out []string
+	for _, p := range available {
+		out = append(out, p.name)
+	}
+	return out
 }
 
 // newReader sets up reading free text with Groq, or returns nil if there's no key.
@@ -201,12 +226,12 @@ func newPicContest(cfg config.Config, _ extract.Reader) (plugin.Plugin, error) {
 func enablePlugins(a *app.App, cfg config.Config) error {
 	var ps []plugin.Plugin
 	reader := newReader(cfg) // shared: Groq's limits count for all plugins together
-	for _, n := range cfg.Plugins {
-		newPlugin, ok := available[n]
-		if !ok {
+	for _, n := range pluginNames(cfg.Plugins) {
+		i := slices.IndexFunc(available, func(p namedPlugin) bool { return p.name == n })
+		if i < 0 {
 			return fmt.Errorf("PLUGINS: unknown plugin %q", n)
 		}
-		p, err := newPlugin(cfg, reader)
+		p, err := available[i].new(cfg, reader)
 		if err != nil {
 			return fmt.Errorf("plugin %s: %w", n, err)
 		}
@@ -242,19 +267,30 @@ func setCommands(ctx context.Context, b *bot.Bot, cfg config.Config, a *app.App,
 	}
 }
 
-// linkPlugins lets a picture contest end when a special starts, if both plugins are on.
+// linkPlugins connects the plugins that are on: a picture contest can end when a special starts, a pin with
+// either of them, and the reminders of specials are pinned by the pinner.
 func linkPlugins(ps []plugin.Plugin) {
 	var contests *piccontest.Plugin
 	var specials *events.Plugin
+	var pins *pinner.Plugin
 	for _, p := range ps {
 		switch p := p.(type) {
 		case *piccontest.Plugin:
 			contests = p
 		case *events.Plugin:
 			specials = p
+		case *pinner.Plugin:
+			pins = p
 		}
 	}
 	if contests != nil && specials != nil {
 		contests.FollowSpecials(specials.Start)
+	}
+	if pins != nil && specials != nil {
+		pins.FollowSpecials(specials)
+		specials.PinWith(pins)
+	}
+	if pins != nil && contests != nil {
+		pins.FollowContest(contests.Running)
 	}
 }
