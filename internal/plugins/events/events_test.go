@@ -113,12 +113,14 @@ func (h *fakeHost) Channel(_ context.Context, ref string) (int64, string, error)
 	}
 	return channel, "Origin Channel", nil
 }
-func (h *fakeHost) Relay(_ context.Context, m *models.Message) { h.relayed = append(h.relayed, m.Text) }
-func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool   { return id >= 90 }
-func (h *fakeHost) BotUsername() string                        { return "originhelperbot" }
-func (h *fakeHost) Data() plugin.KV                            { return h.kv }
-func (h *fakeHost) Log() *slog.Logger                          { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
-func (h *fakeHost) Now() time.Time                             { return h.now }
+func (h *fakeHost) Relay(_ context.Context, m *models.Message)         { h.relayed = append(h.relayed, m.Text) }
+func (h *fakeHost) RelayToTeam(ctx context.Context, m *models.Message) { h.Relay(ctx, m) }
+func (h *fakeHost) Show(context.Context, *models.Message)              {}
+func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool           { return id >= 90 }
+func (h *fakeHost) BotUsername() string                                { return "originhelperbot" }
+func (h *fakeHost) Data() plugin.KV                                    { return h.kv }
+func (h *fakeHost) Log() *slog.Logger                                  { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func (h *fakeHost) Now() time.Time                                     { return h.now }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
 	return &plugin.Ticket{UserID: id, ThreadID: 200 + int(id)}, nil
 }

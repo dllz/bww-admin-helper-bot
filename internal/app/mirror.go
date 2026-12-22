@@ -41,6 +41,7 @@ func mirrorNote(label, text string, isHTML bool, buttons []string) string {
 }
 
 // mirrorPrivate shows a message the bot sent a user (sentID in their chat) in their ticket, if they have one.
+// It gives no notification: the bot already answered, so nobody has to do anything.
 // The copy is linked to the original, so staff can reply to it, /delete it, and plugin edits carry over.
 // replyTo is a message in the user's chat the original answered (0 if none).
 func (a *App) mirrorPrivate(ctx context.Context, userID int64, sentID, replyTo int, label, text string, isHTML bool, buttons []string) {
@@ -51,13 +52,18 @@ func (a *App) mirrorPrivate(ctx context.Context, userID int64, sentID, replyTo i
 	p := &bot.SendMessageParams{
 		ChatID: a.cfg.SupportChatID, MessageThreadID: t.ThreadID, Text: mirrorNote(label, text, isHTML, buttons),
 		ParseMode: models.ParseModeHTML, LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
+		DisableNotification: true,
 	}
 	if replyTo != 0 {
 		if target, _ := a.st.TopicMsgFor(ctx, userID, replyTo); target != 0 {
 			p.ReplyParameters = &models.ReplyParameters{MessageID: target, AllowSendingWithoutReply: true}
 		}
 	}
-	msg, err := withRetry(ctx, func() (*models.Message, error) { return a.tg.SendMessage(ctx, p) })
+	msg, err := a.sendFormatted(ctx, p)
+	if errContains(err, "message is too long") { // it only fits without the label and the buttons
+		p.Text = mirrorNote("", text, isHTML, nil)
+		msg, err = a.sendFormatted(ctx, p)
+	}
 	if err != nil {
 		a.log.Info("show private message in ticket", "user", userID, "err", err)
 		return

@@ -179,7 +179,7 @@ func (a *App) deliverPrivate(ctx context.Context, m *models.Message) {
 		}
 	}
 	if copyable(m) {
-		a.userMessage(ctx, m)
+		a.userMessage(ctx, m, false)
 	}
 	if isCmd { // the message still went to the ticket, in case it was meant for the team
 		a.suggest(ctx, m, name, args, a.playerCommandNames())
@@ -203,7 +203,12 @@ func (a *App) senderID(m *models.Message) int64 {
 
 // send posts an HTML (or plain) message; errors are logged, never returned.
 func (a *App) send(ctx context.Context, chatID int64, threadID int, text string, html bool) *models.Message {
-	p := &bot.SendMessageParams{ChatID: chatID, MessageThreadID: threadID, Text: text,
+	return a.sendAs(ctx, chatID, threadID, text, html, false)
+}
+
+// sendAs is send, without a notification if quiet is set.
+func (a *App) sendAs(ctx context.Context, chatID int64, threadID int, text string, html, quiet bool) *models.Message {
+	p := &bot.SendMessageParams{ChatID: chatID, MessageThreadID: threadID, Text: text, DisableNotification: quiet,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}}
 	if html {
 		p.ParseMode = models.ParseModeHTML

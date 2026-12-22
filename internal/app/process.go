@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"html"
-	"strings"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -20,14 +19,11 @@ const processUsage = "Reply to an older message with <code>/process</code> and I
 	"a request for a special, a name to book, a GIF choice or a contest picture.\n" +
 	"In a ticket, reply to a message of the player. Elsewhere, reply to a colleague's message to start the form for a special with it."
 
-const maxQuoted = 3000 // characters of the bot's messages to the player shown to staff
-
 // rerun notes what a player gets while an old message of theirs is processed.
 type rerun struct {
 	user    int64
-	replyTo int      // the old message in their chat, which the first answer replies to
-	total   int      // messages that arrived
-	unseen  []string // those without a copy in the ticket
+	replyTo int // the old message in their chat, which the first answer replies to
+	total   int // messages that arrived
 	failed  error
 }
 
@@ -158,29 +154,16 @@ func (a *App) processed(ctx context.Context, m *models.Message, by string, run *
 	if by == "" {
 		text = "🔍 I found nothing to do in that message: no request for a special, name to book, GIF choice or contest picture that I can use now."
 	}
-	quoted := strings.Join(run.unseen, "\n\n")
 	switch {
 	case run.total == 0 && run.failed == nil:
 		text += " The player got no message about it."
-	case len(run.unseen) == 0 && run.total > 0:
+	case run.total > 0:
 		text += " What I sent the player is shown above."
-	case len(run.unseen) > 0 && len([]rune(quoted)) <= maxQuoted:
-		text += "\n\n<i>I sent the player:</i>\n\n" + quoted
-	case len(run.unseen) > 0:
-		text += " I answered the player."
 	}
 	if run.failed != nil {
 		text += "\n\n⚠️ A message to the player wasn't delivered: " + html.EscapeString(run.failed.Error())
 	}
-	// Sent like a plugin's message: the quoted text can have times and emojis Telegram may refuse.
-	h := &pluginHost{app: a, name: "process"}
-	thread := 0
-	if m.IsTopicMessage {
-		thread = m.MessageThreadID
-	}
-	if _, err := h.sendReply(ctx, m.Chat.ID, thread, m.ID, text, nil); err != nil {
-		a.log.Warn("report on processed message", "err", err)
-	}
+	a.reply(ctx, m, text, true)
 }
 
 // processStaff offers a colleague's message outside tickets to plugins, for whoever sent /process.

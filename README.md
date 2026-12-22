@@ -29,7 +29,9 @@ system that one group fully controls and can extend.
   for that player, who gets the usual answer and buttons in private. The message isn't posted in the ticket again, and the bot says what
   came of it. Outside tickets, reply to a colleague's message about a special to start the form of `/newspecial` with it.
 - Everything the bot sends a user by itself (the /start greeting, the auto-reply, stats answers,
-  plugin messages) also shows in their ticket. Staff can reply to or `/delete` those copies too.
+  plugin messages) also shows in their ticket, and so do the user's own commands and answers to the bot. Staff can reply to
+  or `/delete` those copies too. This holds for every plugin, and
+  none of it gives a notification. Only messages for the team do.
 - Messages starting with `//` are internal notes and never reach the user.
 - `/close` closes the ticket and the topic. It reopens when the user writes again. If a
   topic is deleted by hand, a new one is made on the next message.

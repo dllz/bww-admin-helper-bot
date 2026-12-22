@@ -43,11 +43,18 @@ func asCopy(t *testing.T, e *env, m *models.Message) *models.Message {
 	return &c
 }
 
-// process sends /process as a reply and returns the answer to staff.
+// process sends /process as a reply and returns what staff see: copies of what the player got, and the answer.
 func (e *env) process(m, to *models.Message) string {
 	m.ReplyToMessage = to
+	n := len(e.tg.sends)
 	e.handle(m)
-	return e.tg.lastSend()
+	var texts []string
+	for _, s := range e.tg.sends[n:] {
+		if s.ChatID != ann.ID {
+			texts = append(texts, s.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 // toAnn are the messages Ann got.

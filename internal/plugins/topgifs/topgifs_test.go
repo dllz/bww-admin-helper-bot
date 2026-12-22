@@ -116,8 +116,10 @@ func (h *fakeHost) ReplyPrivate(_ context.Context, m *models.Message, text strin
 	h.nextID++
 	return h.nextID, nil
 }
-func (h *fakeHost) Relay(_ context.Context, m *models.Message) { h.relayed = append(h.relayed, m.ID) }
-func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool   { return h.admins[id] }
+func (h *fakeHost) Relay(_ context.Context, m *models.Message)         { h.relayed = append(h.relayed, m.ID) }
+func (h *fakeHost) RelayToTeam(ctx context.Context, m *models.Message) { h.Relay(ctx, m) }
+func (h *fakeHost) Show(context.Context, *models.Message)              {}
+func (h *fakeHost) IsAdmin(_ context.Context, id int64) bool           { return h.admins[id] }
 func (h *fakeHost) SendPrivate(_ context.Context, id int64, text string, b ...plugin.Button) (int, error) {
 	if h.unreach[id] {
 		return 0, plugin.ErrCannotMessage

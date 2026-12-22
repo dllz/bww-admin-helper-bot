@@ -26,6 +26,10 @@ var changes = []change{
 	{2, []string{
 		"/booked and /specialnames also show the names that are still free, if the special has a list of names",
 	}},
+	{3, []string{
+		"tickets now show everything the bot says to a player and what they answer, also when they book a name or fill in the form for a special",
+		"no more notifications when a player is just talking to the bot, only when its for us",
+	}},
 }
 
 type change struct {

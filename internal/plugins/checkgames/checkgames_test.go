@@ -125,9 +125,11 @@ func (h *fakeHost) Edit(context.Context, int64, int, string, ...plugin.Button) e
 func (h *fakeHost) ReplyPrivate(context.Context, *models.Message, string, ...plugin.Button) (int, error) {
 	return 0, nil
 }
-func (h *fakeHost) Relay(context.Context, *models.Message) {}
-func (h *fakeHost) IsAdmin(context.Context, int64) bool    { return true }
-func (h *fakeHost) WerewolfGroup() int64                   { return h.group }
+func (h *fakeHost) Relay(context.Context, *models.Message)       {}
+func (h *fakeHost) RelayToTeam(context.Context, *models.Message) {}
+func (h *fakeHost) Show(context.Context, *models.Message)        {}
+func (h *fakeHost) IsAdmin(context.Context, int64) bool          { return true }
+func (h *fakeHost) WerewolfGroup() int64                         { return h.group }
 func (h *fakeHost) TicketByUser(_ context.Context, id int64) (*plugin.Ticket, error) {
 	return h.tickets[id], nil
 }

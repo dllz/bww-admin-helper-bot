@@ -499,6 +499,7 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		if open {
 			text = p.invitation(c)
 		}
+		p.h.Show(ctx, m)
 		_, _ = p.h.ReplyPrivate(ctx, m, text)
 		return true
 	}
@@ -660,7 +661,7 @@ func (p *Plugin) toTicket(ctx context.Context, key string, promptMsg int) bool {
 	if e.ReplyTo != 0 {
 		m.ReplyToMessage = &models.Message{ID: e.ReplyTo}
 	}
-	p.h.Relay(ctx, m)
+	p.h.RelayToTeam(ctx, m)
 	if promptMsg != 0 {
 		_ = p.h.Edit(ctx, e.From.ID, promptMsg, "👍 I passed your picture on to the team. It's not in the contest.")
 	}

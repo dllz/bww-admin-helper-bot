@@ -184,7 +184,7 @@ func (p *Plugin) readChoice(ctx context.Context, inv *Invite, m *models.Message)
 		d.At = now
 		inv.Draft = d
 		_ = p.save(ctx, inv)
-		p.h.Relay(ctx, m)
+		p.h.RelayToTeam(ctx, m)
 		p.askNext(ctx, m, d, "🤔 I couldn't find the "+missing(d)+" in that, so I passed your message on to the team.")
 		return true
 	}

@@ -122,11 +122,13 @@ func (h *fakeHost) Send(_ context.Context, chat int64, _ int, text string, b ...
 	h.alerts = append(h.alerts, sent{to: chat, id: h.id(), text: text, buttons: b})
 	return h.nextID, nil
 }
-func (h *fakeHost) Relay(_ context.Context, m *models.Message) { h.relayed = append(h.relayed, m) }
-func (h *fakeHost) BotUsername() string                        { return "wolfbot" }
-func (h *fakeHost) Data() plugin.KV                            { return h.kv }
-func (h *fakeHost) Log() *slog.Logger                          { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
-func (h *fakeHost) Now() time.Time                             { return h.now }
+func (h *fakeHost) Relay(_ context.Context, m *models.Message)         { h.relayed = append(h.relayed, m) }
+func (h *fakeHost) RelayToTeam(ctx context.Context, m *models.Message) { h.Relay(ctx, m) }
+func (h *fakeHost) Show(context.Context, *models.Message)              {}
+func (h *fakeHost) BotUsername() string                                { return "wolfbot" }
+func (h *fakeHost) Data() plugin.KV                                    { return h.kv }
+func (h *fakeHost) Log() *slog.Logger                                  { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func (h *fakeHost) Now() time.Time                                     { return h.now }
 
 type fakeChecker struct {
 	mu     sync.Mutex

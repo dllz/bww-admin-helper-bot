@@ -105,10 +105,12 @@ func (p *Plugin) HandlePrivate(ctx context.Context, m *models.Message) bool {
 		return p.command(ctx, m, text)
 	}
 	if a := p.awaiting(ctx, scopeUser, user); a != nil {
+		p.h.Show(ctx, m)
 		p.nameTyped(ctx, m, a.N, text)
 		return true
 	}
 	if d := p.draft(ctx, scopeUser, user); d != nil {
+		p.h.Show(ctx, m)
 		d.addPremium(premiumEmojis(m, d.Asked))
 		p.answer(ctx, d, text)
 		return true
@@ -130,7 +132,7 @@ var (
 
 // bookingMessage spots an ordinary message that asks for a name, like "I book Robin for me". A clear one
 // is booked, for others the names are offered as buttons. It uses no AI, and the message goes to the
-// ticket either way.
+// ticket either way, without a notification.
 func (p *Plugin) bookingMessage(ctx context.Context, m *models.Message, text string) bool {
 	text = reLink.ReplaceAllString(text, " ")
 	book := reBook.MatchString(text)
@@ -206,6 +208,7 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 	user, args := m.From.ID, strings.TrimSpace(c[2])
 	switch strings.ToLower(c[1]) {
 	case "special", "event":
+		p.h.Show(ctx, m)
 		p.stopWaiting(ctx, scopeUser, user)
 		if d := p.draft(ctx, scopeUser, user); d != nil {
 			if args != "" {
@@ -220,16 +223,20 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 		d.addPremium(premiumEmojis(m, ""))
 		p.begin(ctx, d, args)
 	case "specials":
+		p.h.Show(ctx, m)
 		p.showList(ctx, user)
 	case "names":
+		p.h.Show(ctx, m)
 		p.showNames(ctx, user)
 	case "booked":
+		p.h.Show(ctx, m)
 		p.cmdBooked(ctx, &plugin.Call{Msg: m})
 	case "cancel":
 		d := p.draft(ctx, scopeUser, user)
 		if d == nil && p.awaiting(ctx, scopeUser, user) == nil {
 			return false
 		}
+		p.h.Show(ctx, m)
 		p.stopWaiting(ctx, scopeUser, user)
 		if d != nil {
 			p.dropDraft(ctx, d)
@@ -237,6 +244,7 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 		p.send(ctx, user, "✖️ Cancelled, nothing was sent.")
 	case "start":
 		if args == "specials" {
+			p.h.Show(ctx, m)
 			p.showList(ctx, user)
 			return true
 		}
@@ -244,6 +252,7 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 		if err != nil || !strings.HasPrefix(args, "special-") {
 			return false
 		}
+		p.h.Show(ctx, m)
 		p.showSpecial(ctx, user, n)
 	default:
 		return false
@@ -251,7 +260,7 @@ func (p *Plugin) command(ctx context.Context, m *models.Message, text string) bo
 	return true
 }
 
-// send answers a player without a copy in their ticket.
+// send answers a player. Staff see it in the ticket.
 func (p *Plugin) send(ctx context.Context, user int64, text string, buttons ...plugin.Button) {
 	if _, err := p.h.Send(ctx, user, 0, text, buttons...); err != nil {
 		p.h.Log().Info("send", "user", user, "err", err)
@@ -283,7 +292,7 @@ func (p *Plugin) offer(ctx context.Context, m *models.Message, text string) bool
 	if err != nil {
 		return false
 	}
-	p.h.Relay(ctx, m)
+	p.h.RelayToTeam(ctx, m)
 	p.send(ctx, m.From.ID, "📅 I passed that on to the team. Do you want to request a special? I can fill in the form with what you wrote.",
 		plugin.Button{Text: "📅 Yes, request a special", Style: plugin.Green, Data: "begin"}, plugin.Button{Text: "✖️ No", Data: "nooffer"})
 	return true

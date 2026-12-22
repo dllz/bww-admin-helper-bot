@@ -71,7 +71,8 @@ type Stats interface {
 }
 
 // PrivateHandler is implemented by plugins that want to see private messages to the bot
-// before they are relayed to the user's ticket. Return true to stop the relay.
+// before they are relayed to the user's ticket. Return true to stop the relay; the plugin then puts the
+// message in the ticket itself, see Host.Relay.
 type PrivateHandler interface {
 	HandlePrivate(ctx context.Context, m *models.Message) bool
 }
@@ -194,7 +195,7 @@ type Host interface {
 	// Post sends a message to the support group, in a topic or in General (threadID 0). HTML.
 	Post(ctx context.Context, threadID int, text string, buttons ...Button) error
 	// Send sends an HTML message to any chat and returns its ID (for Edit). chatID 0 is the support group.
-	// Unlike SendPrivate, nothing is shown in a user's ticket.
+	// Like SendPrivate, a message to a user's private chat is also shown in their ticket.
 	Send(ctx context.Context, chatID int64, threadID int, text string, buttons ...Button) (int, error)
 	// Channel finds a channel by @username or ID and checks that the bot may post and edit there.
 	// The error is fit to show to staff.
@@ -228,8 +229,18 @@ type Host interface {
 	// SendRich sends a message like Send, or replaces the one with messageID if that isn't 0. lost reports
 	// that the text has custom emojis (<tg-emoji>) and Telegram showed ordinary ones instead.
 	SendRich(ctx context.Context, chatID int64, threadID, messageID int, text string, buttons ...Button) (id int, lost bool, err error)
-	// Relay passes a private message on to the user's ticket, as if no plugin had taken it.
+	// The rule for every plugin: what a user and the bot say to each other shows in the user's ticket and
+	// never gives a notification. The bot's side goes there by itself (Send, SendPrivate, ReplyPrivate, Edit).
+	// For the user's side a plugin calls Relay or Show. Only RelayToTeam notifies.
+
+	// Relay copies a private message the plugin handles into the user's ticket, without a notification.
+	// It opens or reopens the ticket if needed.
 	Relay(ctx context.Context, m *models.Message)
+	// RelayToTeam is Relay with a notification, only for a message someone of the team has to read:
+	// the user said it's for them, or the bot tells the user it was passed on.
+	RelayToTeam(ctx context.Context, m *models.Message)
+	// Show is Relay for a command or an answer in a form. It doesn't open a ticket for someone who has none. Call it before answering.
+	Show(ctx context.Context, m *models.Message)
 	// IsAdmin reports whether the user may do admin things: everyone in the support group or another
 	// staff group can.
 	IsAdmin(ctx context.Context, userID int64) bool

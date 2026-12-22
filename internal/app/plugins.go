@@ -129,10 +129,15 @@ func (h *pluginHost) sendReply(ctx context.Context, chatID int64, threadID, repl
 	if replyTo != 0 {
 		p.ReplyParameters = &models.ReplyParameters{MessageID: replyTo, AllowSendingWithoutReply: true}
 	}
-	send := func() (*models.Message, error) { return h.app.tg.SendMessage(ctx, p) }
-	msg, err = withRetry(ctx, send)
+	return h.app.sendFormatted(ctx, p)
+}
+
+// sendFormatted sends an HTML message, without the times or custom emojis in it if Telegram refuses those.
+func (a *App) sendFormatted(ctx context.Context, p *bot.SendMessageParams) (*models.Message, error) {
+	send := func() (*models.Message, error) { return a.tg.SendMessage(ctx, p) }
+	msg, err := withRetry(ctx, send)
 	if oldServer(err) {
-		p.Text = reTime.ReplaceAllString(text, "")
+		p.Text = reTime.ReplaceAllString(p.Text, "")
 		msg, err = withRetry(ctx, send)
 	}
 	if refusedEmojis(err, p.Text) {
@@ -187,8 +192,8 @@ func (h *pluginHost) Send(ctx context.Context, chatID int64, threadID int, text 
 		chatID = h.app.cfg.SupportChatID
 	}
 	id, _, err := h.SendRich(ctx, chatID, threadID, 0, text, buttons...)
-	if r := rerunOf(ctx); err == nil && r != nil && r.user == chatID {
-		r.unseen = append(r.unseen, strings.TrimSpace(mirrorNote("", text, true, buttonNames(buttons))))
+	if err == nil && chatID > 0 { // a private chat: staff see in the ticket what the user sees
+		h.app.mirrorPrivate(ctx, chatID, id, 0, mirrorLabel, text, true, buttonNames(buttons))
 	}
 	return id, err
 }
@@ -285,19 +290,36 @@ func (h *pluginHost) editHTML(ctx context.Context, chatID int64, messageID int, 
 	return msg, err
 }
 
+func (h *pluginHost) RelayToTeam(ctx context.Context, m *models.Message) {
+	if h.relayable(ctx, m) {
+		h.app.userMessage(ctx, m, false)
+	}
+}
+
 func (h *pluginHost) Relay(ctx context.Context, m *models.Message) {
+	if h.relayable(ctx, m) {
+		h.app.userMessage(ctx, m, true)
+	}
+}
+
+func (h *pluginHost) Show(ctx context.Context, m *models.Message) {
+	if h.relayable(ctx, m) {
+		h.app.showInTicket(ctx, m)
+	}
+}
+
+// relayable reports whether a private message can be copied to the ticket and isn't there yet.
+func (h *pluginHost) relayable(ctx context.Context, m *models.Message) bool {
 	if m.From == nil || !copyable(m) {
-		return
+		return false
 	}
 	// A message that /process runs again is in the ticket already, also when it's only passed on later,
 	// such as a picture that turns out not to be for the contest. Without an ID it came from another bot.
 	if m.ID == 0 {
-		return
+		return false
 	}
-	if there, err := h.app.st.TopicMsgFor(ctx, m.From.ID, m.ID); err == nil && there != 0 {
-		return
-	}
-	h.app.userMessage(ctx, m)
+	there, err := h.app.st.TopicMsgFor(ctx, m.From.ID, m.ID)
+	return err != nil || there == 0
 }
 
 func (h *pluginHost) IsAdmin(ctx context.Context, userID int64) bool {

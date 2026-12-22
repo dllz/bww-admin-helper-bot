@@ -28,7 +28,8 @@ func topicName(name string, userID int64) string {
 }
 
 // userMessage relays a private message into the user's topic, creating or reopening it as needed.
-func (a *App) userMessage(ctx context.Context, m *models.Message) {
+// quiet is for messages the bot answers itself: staff can read them but get no notification.
+func (a *App) userMessage(ctx context.Context, m *models.Message, quiet bool) {
 	user := m.From
 	unlock := a.lock(user.ID)
 	defer unlock()
@@ -61,7 +62,7 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 		}
 	}
 
-	topicMsg, err := a.copyToTopic(ctx, m, t.ThreadID)
+	topicMsg, err := a.copyToTopic(ctx, m, t.ThreadID, quiet)
 	if topicGone(err) {
 		a.log.Info("topic was deleted, creating a new one", "user", user.ID)
 		if t, err = a.createTopic(ctx, t); err != nil {
@@ -69,7 +70,7 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 			return
 		}
 		fresh = true
-		topicMsg, err = a.copyToTopic(ctx, m, t.ThreadID)
+		topicMsg, err = a.copyToTopic(ctx, m, t.ThreadID, quiet)
 	}
 	if err != nil {
 		a.log.Error("copy to topic", "user", user.ID, "err", err)
@@ -83,9 +84,29 @@ func (a *App) userMessage(ctx context.Context, m *models.Message) {
 	}
 }
 
-func (a *App) copyToTopic(ctx context.Context, m *models.Message, threadID int) (int, error) {
+// showInTicket quietly copies a private message into the user's ticket, if they have one. Unlike
+// userMessage it never opens a ticket or reopens a closed one.
+func (a *App) showInTicket(ctx context.Context, m *models.Message) {
+	unlock := a.lock(m.From.ID)
+	defer unlock()
+	t, err := a.st.TicketByUser(ctx, m.From.ID)
+	if err != nil || t == nil || t.ThreadID == 0 {
+		return
+	}
+	id, err := a.copyToTopic(ctx, m, t.ThreadID, true)
+	if err != nil {
+		a.log.Info("show message in ticket", "user", m.From.ID, "err", err)
+		return
+	}
+	if err := a.st.Link(ctx, m.From.ID, m.ID, id); err != nil {
+		a.log.Error("link", "err", err)
+	}
+}
+
+func (a *App) copyToTopic(ctx context.Context, m *models.Message, threadID int, quiet bool) (int, error) {
 	p := &bot.CopyMessageParams{
 		ChatID: a.cfg.SupportChatID, MessageThreadID: threadID, FromChatID: m.Chat.ID, MessageID: m.ID,
+		DisableNotification: quiet,
 	}
 	if m.ReplyToMessage != nil {
 		if target, _ := a.st.TopicMsgFor(ctx, m.Chat.ID, m.ReplyToMessage.ID); target != 0 {
@@ -121,7 +142,7 @@ func (a *App) createTopic(ctx context.Context, t *store.Ticket) (*store.Ticket, 
 // postCard posts and pins the player card in the ticket's topic, then fills in stats in the background.
 func (a *App) postCard(ctx context.Context, t *store.Ticket) {
 	stats := format.CardStats{Enabled: a.stats != nil, Loading: a.stats != nil}
-	card := a.send(ctx, a.cfg.SupportChatID, t.ThreadID, a.cardText(t, stats), true)
+	card := a.sendAs(ctx, a.cfg.SupportChatID, t.ThreadID, a.cardText(t, stats), true, true)
 	if card != nil {
 		t.CardMsgID = card.ID
 		if err := a.st.SetCardMsg(ctx, t.UserID, card.ID); err != nil {
@@ -141,7 +162,7 @@ func (a *App) reopen(ctx context.Context, t *store.Ticket) error {
 	if err != nil && !notModified(err) {
 		return err
 	}
-	if msg := a.send(ctx, a.cfg.SupportChatID, t.ThreadID, "🔓 Ticket reopened: the user wrote again.", false); msg == nil {
+	if msg := a.sendAs(ctx, a.cfg.SupportChatID, t.ThreadID, "🔓 Ticket reopened: the user wrote again.", false, true); msg == nil {
 		return fmt.Errorf("topic %d unusable", t.ThreadID)
 	}
 	if err := a.st.SetClosed(ctx, t.UserID, false); err != nil {
