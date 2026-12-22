@@ -132,7 +132,7 @@ var (
 
 // bookingMessage spots an ordinary message that asks for a name, like "I book Robin for me". A clear one
 // is booked, for others the names are offered as buttons. It uses no AI, and the message goes to the
-// ticket either way, without a notification.
+// ticket either way, without a sound.
 func (p *Plugin) bookingMessage(ctx context.Context, m *models.Message, text string) bool {
 	text = reLink.ReplaceAllString(text, " ")
 	book := reBook.MatchString(text)

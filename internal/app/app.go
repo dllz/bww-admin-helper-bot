@@ -42,6 +42,9 @@ type App struct {
 	gates  sync.Map // user id -> *sync.Mutex; serialises the captcha per user
 	hinted sync.Map // thread id -> true once the "topic not linked" hint was posted
 
+	showing   sync.Map // user id -> *sync.Mutex; serialises what is shown in their ticket
+	exchanges sync.Map // user id -> *exchange, the last message of their ticket if it's one
+
 	setMu sync.RWMutex
 	set   settings
 
@@ -206,7 +209,7 @@ func (a *App) send(ctx context.Context, chatID int64, threadID int, text string,
 	return a.sendAs(ctx, chatID, threadID, text, html, false)
 }
 
-// sendAs is send, without a notification if quiet is set.
+// sendAs is send, without a sound if quiet is set.
 func (a *App) sendAs(ctx context.Context, chatID int64, threadID int, text string, html, quiet bool) *models.Message {
 	p := &bot.SendMessageParams{ChatID: chatID, MessageThreadID: threadID, Text: text, DisableNotification: quiet,
 		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}}

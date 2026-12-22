@@ -90,7 +90,7 @@ func (a *App) sentByPlayer(ctx context.Context, m *models.Message, t *store.Tick
 	if r.ID == t.CardMsgID {
 		return 0, "That's the player card, not a message from the player."
 	}
-	if isMirror(r.Text) {
+	if isMirror(r.Text) && a.exchangeAt(ctx, t.UserID, r.ID).player() == nil {
 		return 0, "That's a message I sent the player. Reply to one the player wrote."
 	}
 	uid, mid, err := a.st.UserMsgFor(ctx, r.ID)
@@ -99,6 +99,9 @@ func (a *App) sentByPlayer(ctx context.Context, m *models.Message, t *store.Tick
 		return 0, "⚠️ Something went wrong, please try again."
 	}
 	if uid == t.UserID && mid != 0 {
+		if own := a.exchangeAt(ctx, uid, r.ID).player(); own != nil {
+			mid = own.MsgID
+		}
 		return mid, ""
 	}
 	if uid != 0 {
@@ -139,6 +142,9 @@ func (a *App) processPlayer(ctx context.Context, m, r *models.Message, t *store.
 
 	old := *r // with its text, formatting, caption and media
 	old.ID, old.MessageThreadID, old.IsTopicMessage = id, 0, false
+	if own := a.exchangeAt(ctx, t.UserID, r.ID).player(); own != nil { // without the bot's answers
+		old.Text, old.Entities = own.Text, own.Entities
+	}
 	old.Chat = models.Chat{ID: t.UserID, Type: models.ChatTypePrivate}
 	old.From = &models.User{ID: t.UserID, FirstName: t.FullName, Username: t.Username, LanguageCode: t.Language}
 	old.SenderChat, old.ReplyToMessage, old.ForwardOrigin = nil, nil, nil

@@ -230,13 +230,16 @@ type Host interface {
 	// that the text has custom emojis (<tg-emoji>) and Telegram showed ordinary ones instead.
 	SendRich(ctx context.Context, chatID int64, threadID, messageID int, text string, buttons ...Button) (id int, lost bool, err error)
 	// The rule for every plugin: what a user and the bot say to each other shows in the user's ticket and
-	// never gives a notification. The bot's side goes there by itself (Send, SendPrivate, ReplyPrivate, Edit).
-	// For the user's side a plugin calls Relay or Show. Only RelayToTeam notifies.
+	// disturbs staff as little as Telegram allows. The bot's side goes there by itself (Send, SendPrivate,
+	// ReplyPrivate, Edit). For the user's side a plugin calls Relay or Show before it answers. The whole chat
+	// is one message in the ticket that is edited for every turn, because an edit gives no notification. Its
+	// first message is sent without a sound: Telegram has no way to send one without any notification. Only
+	// RelayToTeam makes a sound, and always sends a new message.
 
-	// Relay copies a private message the plugin handles into the user's ticket, without a notification.
+	// Relay copies a private message the plugin handles into the user's ticket, without a sound.
 	// It opens or reopens the ticket if needed.
 	Relay(ctx context.Context, m *models.Message)
-	// RelayToTeam is Relay with a notification, only for a message someone of the team has to read:
+	// RelayToTeam is Relay with a sound, only for a message someone of the team has to read:
 	// the user said it's for them, or the bot tells the user it was passed on.
 	RelayToTeam(ctx context.Context, m *models.Message)
 	// Show is Relay for a command or an answer in a form. It doesn't open a ticket for someone who has none. Call it before answering.

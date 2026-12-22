@@ -148,7 +148,7 @@ func (f *fakeTG) SendMessage(_ context.Context, p *bot.SendMessageParams) (*mode
 			ReplyToMessage: &models.Message{ID: p.MessageThreadID, ForumTopicCreated: &models.ForumTopicCreated{Name: name}}}, nil
 	}
 	f.sends = append(f.sends, p)
-	return &models.Message{ID: f.id()}, nil
+	return &models.Message{ID: f.id(), Text: p.Text, Entities: p.Entities}, nil
 }
 
 func (f *fakeTG) SendChatAction(_ context.Context, p *bot.SendChatActionParams) (bool, error) {
@@ -191,7 +191,7 @@ func (f *fakeTG) EditMessageText(_ context.Context, p *bot.EditMessageTextParams
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.edits = append(f.edits, p)
-	return &models.Message{}, nil
+	return &models.Message{ID: p.MessageID, Text: p.Text, Entities: p.Entities}, nil
 }
 
 func (f *fakeTG) EditMessageCaption(_ context.Context, p *bot.EditMessageCaptionParams) (*models.Message, error) {
@@ -550,29 +550,27 @@ func TestBotMessagesShownInTicket(t *testing.T) {
 	e := newEnv(t, true)
 	e.app.set.autoReply = "We'll get back to you."
 	e.handle(dm(10, "q"))
-	auto, note := e.tg.sends[len(e.tg.sends)-2], e.tg.sends[len(e.tg.sends)-1]
-	if auto.ChatID != ann.ID || note.MessageThreadID != 101 || !strings.Contains(note.Text, "Auto-reply") ||
-		!strings.Contains(note.Text, "get back to you") {
-		t.Fatalf("auto-reply not shown in ticket: %+v / %+v", auto, note)
+	auto, shown := e.tg.sends[len(e.tg.sends)-1], e.tg.edits[len(e.tg.edits)-1]
+	if auto.ChatID != ann.ID || shown.ChatID != support || !strings.HasPrefix(shown.Text, "q\n\n🤖 Auto-reply") ||
+		!strings.Contains(shown.Text, "get back to you") {
+		t.Fatalf("auto-reply not shown in ticket: %+v / %+v", auto, shown)
 	}
 
 	e.handle(dm(11, "/start"))
-	note = e.tg.sends[len(e.tg.sends)-1]
+	note := e.tg.sends[len(e.tg.sends)-1]
 	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "/start") {
 		t.Fatalf("greeting not shown in ticket: %+v", note)
 	}
 
 	e.handle(dm(12, "/stats"))
-	note = e.tg.sends[len(e.tg.sends)-1]
-	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "Games") || note.ReplyParameters != nil {
-		t.Fatalf("stats answer not shown in ticket: %+v", note)
+	shown = e.tg.edits[len(e.tg.edits)-1]
+	if !strings.HasPrefix(shown.Text, note.Text+"\n\n🤖 The user sent /stats") || !strings.Contains(shown.Text, "Games") {
+		t.Fatalf("stats answer not shown in ticket: %+v", shown)
 	}
 
 	// staff can reply to the copy: the reply goes to the bot's message in the user's chat
-	dmStats := e.tg.sends[len(e.tg.sends)-2]
-	_ = dmStats
 	r := inTopic(101, 700, "see above")
-	r.ReplyToMessage = &models.Message{ID: 1000 + e.tg.nextID}
+	r.ReplyToMessage = &models.Message{ID: shown.MessageID}
 	e.handle(r)
 	if c := e.tg.copies[len(e.tg.copies)-1]; c.ReplyParameters == nil {
 		t.Fatalf("reply to a bot message copy not mapped: %+v", c)

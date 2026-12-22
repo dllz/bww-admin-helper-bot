@@ -75,6 +75,11 @@ var migrations = []string{
 		data    TEXT NOT NULL,
 		PRIMARY KEY (user_id, msg_id)
 	);`,
+	// Ticket messages with more than one message of the chat between a user and the bot in them (JSON).
+	`CREATE TABLE exchanges (
+		topic_msg_id INTEGER PRIMARY KEY,
+		data         TEXT NOT NULL
+	);`,
 }
 
 // Ticket is a user who has written to the bot, and their topic.
@@ -474,6 +479,42 @@ func (s *Store) TopicMsgFor(ctx context.Context, userID int64, userMsgID int) (i
 		return 0, nil
 	}
 	return id, err
+}
+
+// SaveExchange stores what is in a ticket message that shows more than one message.
+func (s *Store) SaveExchange(ctx context.Context, topicMsgID int, data string) error {
+	_, err := s.db.ExecContext(ctx, "INSERT INTO exchanges (topic_msg_id, data) VALUES (?, ?) "+
+		"ON CONFLICT(topic_msg_id) DO UPDATE SET data = excluded.data", topicMsgID, data)
+	return err
+}
+
+// Exchange returns what SaveExchange stored, or "".
+func (s *Store) Exchange(ctx context.Context, topicMsgID int) (string, error) {
+	var data string
+	err := s.db.QueryRowContext(ctx, "SELECT data FROM exchanges WHERE topic_msg_id = ?", topicMsgID).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return data, err
+}
+
+// UserMsgsFor returns every message in a user's chat that a support-group message shows, oldest first.
+func (s *Store) UserMsgsFor(ctx context.Context, userID int64, topicMsgID int) ([]int, error) {
+	rows, err := s.db.QueryContext(ctx,
+		"SELECT user_msg_id FROM message_links WHERE user_id = ? AND topic_msg_id = ? ORDER BY id", userID, topicMsgID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // UserMsgFor maps a support-group message to the user and message id in their chat.

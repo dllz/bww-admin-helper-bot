@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"html"
+	"slices"
 	"strings"
 
 	"github.com/go-telegram/bot"
@@ -11,11 +12,11 @@ import (
 	"github.com/dllz/bww-admin-helper-bot/internal/store"
 )
 
-const mirrorLabel = "🤖 <i>The bot sent the user:</i>"
+const mirrorLabel = "🤖 The bot sent the user:"
 
 // isMirror reports whether a text in a ticket is the copy of something the bot sent the user.
 func isMirror(text string) bool {
-	for _, start := range []string{"🤖 The bot sent the user:", "🤖 The user sent /", "🤖 Auto-reply sent to the user:"} {
+	for _, start := range []string{mirrorLabel, "🤖 The user sent /", "🤖 Auto-reply sent to the user:"} {
 		if strings.HasPrefix(text, start) {
 			return true
 		}
@@ -23,69 +24,80 @@ func isMirror(text string) bool {
 	return false
 }
 
-// mirrorNote is how a message the bot sent a user privately shows in their ticket.
-// label is HTML; text is HTML when isHTML is set.
-func mirrorNote(label, text string, isHTML bool, buttons []string) string {
-	if !isHTML {
-		text = html.EscapeString(text)
-	}
-	note := label + "\n\n" + text
-	if len(buttons) > 0 {
-		names := make([]string, len(buttons))
-		for i, b := range buttons {
-			names[i] = "[" + html.EscapeString(b) + "]"
-		}
-		note += "\n" + strings.Join(names, " ")
-	}
-	return note
-}
-
-// mirrorPrivate shows a message the bot sent a user (sentID in their chat) in their ticket, if they have one.
-// It gives no notification: the bot already answered, so nobody has to do anything.
-// The copy is linked to the original, so staff can reply to it, /delete it, and plugin edits carry over.
+// mirrorPrivate shows a message the bot sent a user in their ticket, if they have one. It is added to the
+// chat that is there, because an edit gives no notification. If it can't be, it's sent without a sound.
+// It is linked to the original, so staff can reply to it, /delete it, and plugin edits carry over.
 // replyTo is a message in the user's chat the original answered (0 if none).
-func (a *App) mirrorPrivate(ctx context.Context, userID int64, sentID, replyTo int, label, text string, isHTML bool, buttons []string) {
+func (a *App) mirrorPrivate(ctx context.Context, userID int64, sent *models.Message, replyTo int, label string, buttons []string) {
+	defer lockIn(&a.showing, userID)()
 	t, err := a.st.TicketByUser(ctx, userID)
 	if err != nil || t == nil || t.ThreadID == 0 {
 		return
 	}
-	p := &bot.SendMessageParams{
-		ChatID: a.cfg.SupportChatID, MessageThreadID: t.ThreadID, Text: mirrorNote(label, text, isHTML, buttons),
-		ParseMode: models.ParseModeHTML, LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
-		DisableNotification: true,
-	}
+	target := 0
 	if replyTo != 0 {
-		if target, _ := a.st.TopicMsgFor(ctx, userID, replyTo); target != 0 {
-			p.ReplyParameters = &models.ReplyParameters{MessageID: target, AllowSendingWithoutReply: true}
+		target, _ = a.st.TopicMsgFor(ctx, userID, replyTo)
+	}
+	answer := part{MsgID: sent.ID, Label: label, Text: sent.Text, Entities: sent.Entities, Buttons: buttons}
+	if last := a.lastExchange(userID, t.ThreadID); last != nil {
+		// A command like /stats isn't in the ticket itself (target 0): the label of its answer names it.
+		if replyTo == 0 || target == last.topicMsg || target == 0 && !last.team {
+			if a.extend(ctx, userID, last, answer) {
+				return
+			}
 		}
 	}
-	msg, err := a.sendFormatted(ctx, p)
-	if errContains(err, "message is too long") { // it only fits without the label and the buttons
-		p.Text = mirrorNote("", text, isHTML, nil)
-		msg, err = a.sendFormatted(ctx, p)
+
+	x := &exchange{thread: t.ThreadID, at: a.now(), Parts: []part{answer}}
+	x.fit(0)
+	text, entities := x.compose()
+	p := &bot.SendMessageParams{
+		ChatID: a.cfg.SupportChatID, MessageThreadID: t.ThreadID, Text: text, Entities: entities,
+		LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()}, DisableNotification: true,
+	}
+	if target != 0 {
+		p.ReplyParameters = &models.ReplyParameters{MessageID: target, AllowSendingWithoutReply: true}
+	}
+	send := func() (*models.Message, error) { return a.tg.SendMessage(ctx, p) }
+	msg, err := withRetry(ctx, send)
+	if plain := basicEntities(entities); refusedEntities(err, entities, plain) {
+		p.Entities = plain
+		msg, err = withRetry(ctx, send)
 	}
 	if err != nil {
 		a.log.Info("show private message in ticket", "user", userID, "err", err)
 		return
 	}
-	if sentID != 0 {
-		if err := a.st.Link(ctx, userID, sentID, msg.ID); err != nil {
-			a.log.Error("link", "err", err)
-		}
+	x.topicMsg = msg.ID
+	a.exchanges.Store(userID, x)
+	a.keepExchange(ctx, userID, x)
+	a.linkMessages(ctx, userID, sent.ID, msg.ID)
+}
+
+func (a *App) linkMessages(ctx context.Context, userID int64, userMsg, topicMsg int) {
+	if err := a.st.Link(ctx, userID, userMsg, topicMsg); err != nil {
+		a.log.Error("link", "err", err)
 	}
 }
 
 // mirrorEdit updates the ticket's copy of a private message the bot edited.
-func (a *App) mirrorEdit(ctx context.Context, userID int64, msgID int, text string, isHTML bool, buttons []string) {
+func (a *App) mirrorEdit(ctx context.Context, userID int64, edited *models.Message, msgID int, buttons []string) {
+	defer lockIn(&a.showing, userID)()
 	target, _ := a.st.TopicMsgFor(ctx, userID, msgID)
 	if target == 0 {
 		return
 	}
-	_, err := a.tg.EditMessageText(ctx, &bot.EditMessageTextParams{
-		ChatID: a.cfg.SupportChatID, MessageID: target, Text: mirrorNote(mirrorLabel+" <i>(edited)</i>", text, isHTML, buttons),
-		ParseMode: models.ParseModeHTML, LinkPreviewOptions: &models.LinkPreviewOptions{IsDisabled: bot.True()},
-	})
-	if err != nil && !notModified(err) {
+	now := part{MsgID: msgID, Label: mirrorLabel + " (edited)", Text: edited.Text, Entities: edited.Entities, Buttons: buttons}
+	x, i := &exchange{topicMsg: target, Parts: []part{now}}, 0 // a copy from before exchanges were kept
+	if old := a.exchangeAt(ctx, userID, target); old != nil {
+		if i = slices.IndexFunc(old.Parts, func(p part) bool { return p.MsgID == msgID }); i < 0 {
+			return
+		}
+		x = old.with(slices.Clone(old.Parts)...)
+		x.Parts[i] = now
+	}
+	x.fit(i)
+	if err := a.editExchange(ctx, userID, x); err != nil {
 		a.log.Info("update private message in ticket", "user", userID, "err", err)
 	}
 }
@@ -104,7 +116,7 @@ func (a *App) sendPrivate(ctx context.Context, userID int64, replyTo int, label,
 		a.log.Warn("send failed", "chat", userID, "err", err)
 		return
 	}
-	a.mirrorPrivate(ctx, userID, msg.ID, replyTo, label, text, isHTML, nil)
+	a.mirrorPrivate(ctx, userID, msg, replyTo, label, nil)
 }
 
 // answer replies to a message. In a private chat the answer is also shown in the user's ticket.
@@ -115,36 +127,41 @@ func (a *App) answer(ctx context.Context, m *models.Message, text string, isHTML
 	}
 	label := mirrorLabel
 	if cmd, _, _ := strings.Cut(m.Text, " "); strings.HasPrefix(cmd, "/") {
-		label = "🤖 <i>The user sent</i> <code>" + html.EscapeString(cmd) + "</code><i>, the bot answered:</i>"
+		label = "🤖 The user sent " + cmd + ", the bot answered:"
 	}
 	a.sendPrivate(ctx, m.Chat.ID, m.ID, label, text, isHTML)
 }
 
-// repliedTicketMessage is the message a staff command replied to, and its copy in the user's chat (0 if none).
+// repliedTicketMessage is the message a staff command replied to, and what it shows of the user's chat (none if it was never there).
 // ok=false means the command was answered with why it can't be used.
-func (a *App) repliedTicketMessage(ctx context.Context, m *models.Message, t *store.Ticket, cmd, what string) (topicMsg, userMsg int, ok bool) {
+func (a *App) repliedTicketMessage(ctx context.Context, m *models.Message, t *store.Ticket, cmd, what string) (topicMsg int, userMsgs []int, ok bool) {
 	r := m.ReplyToMessage
 	if r == nil || r.ID == m.MessageThreadID {
 		a.reply(ctx, m, "Reply to the message with /"+cmd+". "+what, false)
-		return 0, 0, false
+		return 0, nil, false
 	}
 	if r.ID == t.CardMsgID {
 		a.reply(ctx, m, "That's the player card, it stays.", false)
-		return 0, 0, false
+		return 0, nil, false
 	}
-	if uid, mid, _ := a.st.UserMsgFor(ctx, r.ID); uid == t.UserID {
-		userMsg = mid
+	userMsgs, err := a.st.UserMsgsFor(ctx, t.UserID, r.ID)
+	if err != nil {
+		a.log.Error("user messages", "err", err)
+		a.reply(ctx, m, "⚠️ Something went wrong, please try again.", false)
+		return 0, nil, false
 	}
-	return r.ID, userMsg, true
+	return r.ID, userMsgs, true
 }
 
-// deleteForUser deletes a message in the user's chat. It reports whether it's gone; if not, staff are told why.
-func (a *App) deleteForUser(ctx context.Context, m *models.Message, userID int64, msgID int) bool {
-	_, err := a.tg.DeleteMessage(ctx, &bot.DeleteMessageParams{ChatID: userID, MessageID: msgID})
-	if err != nil && !errContains(err, "message to delete not found") {
-		a.reply(ctx, m, "⚠️ Couldn't delete it in the user's chat: "+html.EscapeString(err.Error())+
-			"\nTelegram only lets bots delete messages from the last 48 hours.", true)
-		return false
+// deleteForUser deletes messages in the user's chat. It reports whether they're gone; if not, staff are told why.
+func (a *App) deleteForUser(ctx context.Context, m *models.Message, userID int64, msgIDs []int) bool {
+	for _, id := range msgIDs {
+		_, err := a.tg.DeleteMessage(ctx, &bot.DeleteMessageParams{ChatID: userID, MessageID: id})
+		if err != nil && !errContains(err, "message to delete not found") {
+			a.reply(ctx, m, "⚠️ Couldn't delete it in the user's chat: "+html.EscapeString(err.Error())+
+				"\nTelegram only lets bots delete messages from the last 48 hours.", true)
+			return false
+		}
 	}
 	return true
 }
@@ -159,11 +176,11 @@ func (a *App) deleteInSupport(ctx context.Context, ids ...int) {
 
 // deleteMessage deletes the message a staff member replied to with /delete, in the topic and in the user's chat.
 func (a *App) deleteMessage(ctx context.Context, m *models.Message, t *store.Ticket, cmd string) {
-	topicMsg, userMsg, ok := a.repliedTicketMessage(ctx, m, t, cmd, "It is deleted here and in the user's chat.")
+	topicMsg, userMsgs, ok := a.repliedTicketMessage(ctx, m, t, cmd, "It is deleted here and in the user's chat.")
 	if !ok {
 		return
 	}
-	if userMsg != 0 && !a.deleteForUser(ctx, m, t.UserID, userMsg) {
+	if !a.deleteForUser(ctx, m, t.UserID, userMsgs) {
 		return
 	}
 	a.deleteInSupport(ctx, topicMsg, m.ID)
@@ -171,16 +188,16 @@ func (a *App) deleteMessage(ctx context.Context, m *models.Message, t *store.Tic
 
 // makePrivate removes a message from the user's chat but keeps it in the topic as an internal note.
 func (a *App) makePrivate(ctx context.Context, m *models.Message, t *store.Ticket) {
-	topicMsg, userMsg, ok := a.repliedTicketMessage(ctx, m, t, "makeprivate",
+	topicMsg, userMsgs, ok := a.repliedTicketMessage(ctx, m, t, "makeprivate",
 		"It is removed from the user's chat and kept here as an internal note.")
 	if !ok {
 		return
 	}
-	if userMsg == 0 {
+	if len(userMsgs) == 0 {
 		a.reply(ctx, m, "The user never got that message, so it's already private.", false)
 		return
 	}
-	if !a.deleteForUser(ctx, m, t.UserID, userMsg) {
+	if !a.deleteForUser(ctx, m, t.UserID, userMsgs) {
 		return
 	}
 	// Unlinked, so later edits stay here and replies to it don't point at the deleted message.

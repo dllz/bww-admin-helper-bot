@@ -22,7 +22,7 @@ func TestSettingsCommands(t *testing.T) {
 	}
 	e.handle(inGeneral(3, "/setautoreply Thanks, we'll be with you soon"))
 	e.handle(dm(11, "help"))
-	if s := e.tg.sends[len(e.tg.sends)-2]; s.ChatID != ann.ID || s.Text != "Thanks, we'll be with you soon" {
+	if s := e.tg.sends[len(e.tg.sends)-1]; s.ChatID != ann.ID || s.Text != "Thanks, we'll be with you soon" {
 		t.Fatalf("auto reply: %+v", s)
 	}
 	e.handle(inGeneral(4, "/settings"))

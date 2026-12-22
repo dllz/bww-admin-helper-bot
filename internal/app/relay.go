@@ -28,7 +28,7 @@ func topicName(name string, userID int64) string {
 }
 
 // userMessage relays a private message into the user's topic, creating or reopening it as needed.
-// quiet is for messages the bot answers itself: staff can read them but get no notification.
+// quiet is for messages the bot answers itself: they arrive without a sound.
 func (a *App) userMessage(ctx context.Context, m *models.Message, quiet bool) {
 	user := m.From
 	unlock := a.lock(user.ID)
@@ -62,6 +62,9 @@ func (a *App) userMessage(ctx context.Context, m *models.Message, quiet bool) {
 		}
 	}
 
+	if quiet && !fresh && a.addTurn(ctx, m, t.ThreadID) {
+		return
+	}
 	topicMsg, err := a.copyToTopic(ctx, m, t.ThreadID, quiet)
 	if topicGone(err) {
 		a.log.Info("topic was deleted, creating a new one", "user", user.ID)
@@ -79,8 +82,9 @@ func (a *App) userMessage(ctx context.Context, m *models.Message, quiet bool) {
 	if err := a.st.Link(ctx, user.ID, m.ID, topicMsg); err != nil {
 		a.log.Error("link", "err", err)
 	}
+	a.openExchange(m, t.ThreadID, topicMsg, !quiet)
 	if reply := a.autoReply(); fresh && reply != "" {
-		a.sendPrivate(ctx, m.Chat.ID, 0, "🤖 <i>Auto-reply sent to the user:</i>", reply, false)
+		a.sendPrivate(ctx, m.Chat.ID, 0, "🤖 Auto-reply sent to the user:", reply, false)
 	}
 }
 
@@ -93,14 +97,16 @@ func (a *App) showInTicket(ctx context.Context, m *models.Message) {
 	if err != nil || t == nil || t.ThreadID == 0 {
 		return
 	}
+	if a.addTurn(ctx, m, t.ThreadID) {
+		return
+	}
 	id, err := a.copyToTopic(ctx, m, t.ThreadID, true)
 	if err != nil {
 		a.log.Info("show message in ticket", "user", m.From.ID, "err", err)
 		return
 	}
-	if err := a.st.Link(ctx, m.From.ID, m.ID, id); err != nil {
-		a.log.Error("link", "err", err)
-	}
+	a.linkMessages(ctx, m.From.ID, m.ID, id)
+	a.openExchange(m, t.ThreadID, id, false)
 }
 
 func (a *App) copyToTopic(ctx context.Context, m *models.Message, threadID int, quiet bool) (int, error) {
@@ -225,6 +231,9 @@ func (a *App) staffMessage(ctx context.Context, m *models.Message, t *store.Tick
 	p := &bot.CopyMessageParams{ChatID: t.UserID, FromChatID: m.Chat.ID, MessageID: m.ID}
 	if m.ReplyToMessage != nil && m.ReplyToMessage.ID != m.MessageThreadID {
 		if uid, mid, _ := a.st.UserMsgFor(ctx, m.ReplyToMessage.ID); uid == t.UserID && mid != 0 {
+			if own := a.exchangeAt(ctx, uid, m.ReplyToMessage.ID).player(); own != nil {
+				mid = own.MsgID
+			}
 			p.ReplyParameters = &models.ReplyParameters{MessageID: mid, AllowSendingWithoutReply: true}
 		}
 	}
@@ -293,7 +302,9 @@ func (a *App) userEdit(ctx context.Context, m *models.Message) {
 		return
 	}
 	if target, _ := a.st.TopicMsgFor(ctx, m.Chat.ID, m.ID); target != 0 {
-		a.syncEdit(ctx, m, a.cfg.SupportChatID, target)
+		if !a.exchangeEdited(ctx, m, target) {
+			a.syncEdit(ctx, m, a.cfg.SupportChatID, target)
+		}
 	}
 }
 

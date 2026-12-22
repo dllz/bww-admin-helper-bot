@@ -119,21 +119,22 @@ func TestPluginButtonsAndMirroredDMs(t *testing.T) {
 	if id, err := p.h.SendPrivate(ctx, ann.ID, "pick one", plugin.Button{Text: "Yes", Data: "y"}); err != nil || id == 0 {
 		t.Fatal(err)
 	}
-	n := len(e.tg.sends)
-	dmSend, note := e.tg.sends[n-2], e.tg.sends[n-1]
+	dmSend, note := e.tg.sends[len(e.tg.sends)-1], e.tg.edits[len(e.tg.edits)-1]
+	sentDM := 1000 + e.tg.nextID
 	kb, ok := dmSend.ReplyMarkup.(*models.InlineKeyboardMarkup)
 	if dmSend.ChatID != ann.ID || !ok || kb.InlineKeyboard[0][0].CallbackData != "test:y" {
 		t.Fatalf("DM: %+v", dmSend)
 	}
-	if note.MessageThreadID != 101 || !strings.Contains(note.Text, "pick one") || !strings.Contains(note.Text, "[Yes]") {
+	if note.ChatID != support || !strings.HasPrefix(note.Text, "hi\n\n") || !strings.Contains(note.Text, "pick one") || !strings.Contains(note.Text, "[Yes]") {
 		t.Fatalf("mirror in ticket: %+v", note)
 	}
 
+	e.handle(inTopic(101, 600, "// a note")) // from here the bot's answers get a message of their own
 	first := dm(10, "hi")
 	if _, err := p.h.ReplyPrivate(ctx, first, "about that"); err != nil {
 		t.Fatal(err)
 	}
-	n = len(e.tg.sends)
+	n := len(e.tg.sends)
 	dmReply, noteReply := e.tg.sends[n-2], e.tg.sends[n-1]
 	if dmReply.ReplyParameters == nil || dmReply.ReplyParameters.MessageID != 10 {
 		t.Fatalf("DM reply: %+v", dmReply)
@@ -142,11 +143,11 @@ func TestPluginButtonsAndMirroredDMs(t *testing.T) {
 		t.Fatalf("ticket copy should reply to the relayed message: %+v", noteReply)
 	}
 
-	sentDM := 1000 + e.tg.nextID - 3 // the "pick one" DM: before it, the note, the reply and its note
 	if err := p.h.Edit(ctx, ann.ID, sentDM, "picked"); err != nil {
 		t.Fatal(err)
 	}
-	if ed := e.tg.edits[len(e.tg.edits)-1]; ed.ChatID != support || !strings.Contains(ed.Text, "picked") {
+	if ed := e.tg.edits[len(e.tg.edits)-1]; ed.ChatID != support || !strings.Contains(ed.Text, "picked") ||
+		!strings.HasPrefix(ed.Text, "hi\n\n") || strings.Contains(ed.Text, "[Yes]") {
 		t.Fatalf("plugin edit not shown in ticket: %+v", ed)
 	}
 

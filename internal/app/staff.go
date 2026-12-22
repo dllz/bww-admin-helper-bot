@@ -27,6 +27,9 @@ func (a *App) onSupport(ctx context.Context, m *models.Message) {
 		}
 	}
 
+	if t != nil {
+		a.closeExchange(t.UserID)
+	}
 	switch {
 	case m.ForumTopicClosed != nil:
 		if t != nil {

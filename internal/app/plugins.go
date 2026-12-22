@@ -191,11 +191,17 @@ func (h *pluginHost) Send(ctx context.Context, chatID int64, threadID int, text 
 	if chatID == 0 {
 		chatID = h.app.cfg.SupportChatID
 	}
-	id, _, err := h.SendRich(ctx, chatID, threadID, 0, text, buttons...)
-	if err == nil && chatID > 0 { // a private chat: staff see in the ticket what the user sees
-		h.app.mirrorPrivate(ctx, chatID, id, 0, mirrorLabel, text, true, buttonNames(buttons))
+	msg, err := h.sendHTML(ctx, chatID, threadID, text, buttons)
+	if topicGone(err) {
+		return 0, plugin.ErrTopicGone
 	}
-	return id, err
+	if err != nil {
+		return 0, err
+	}
+	if chatID > 0 { // a private chat: staff see in the ticket what the user sees
+		h.app.mirrorPrivate(ctx, chatID, msg, 0, mirrorLabel, buttonNames(buttons))
+	}
+	return msg.ID, nil
 }
 
 func (h *pluginHost) Channel(ctx context.Context, ref string) (int64, string, error) {
@@ -234,7 +240,7 @@ func (h *pluginHost) SendPrivate(ctx context.Context, userID int64, text string,
 	if err != nil {
 		return 0, err
 	}
-	h.app.mirrorPrivate(ctx, userID, msg.ID, 0, mirrorLabel, text, true, buttonNames(buttons))
+	h.app.mirrorPrivate(ctx, userID, msg, 0, mirrorLabel, buttonNames(buttons))
 	return msg.ID, nil
 }
 
@@ -246,7 +252,7 @@ func (h *pluginHost) ReplyPrivate(ctx context.Context, m *models.Message, text s
 	if err != nil {
 		return 0, err
 	}
-	h.app.mirrorPrivate(ctx, m.Chat.ID, msg.ID, m.ID, mirrorLabel, text, true, buttonNames(buttons))
+	h.app.mirrorPrivate(ctx, m.Chat.ID, msg, m.ID, mirrorLabel, buttonNames(buttons))
 	return msg.ID, nil
 }
 
@@ -284,8 +290,8 @@ func (h *pluginHost) editHTML(ctx context.Context, chatID int64, messageID int, 
 	if notModified(err) {
 		return nil, nil
 	}
-	if err == nil && chatID > 0 { // a private chat: keep the ticket's copy in step
-		h.app.mirrorEdit(ctx, chatID, messageID, p.Text, true, buttonNames(buttons))
+	if err == nil && msg != nil && chatID > 0 { // a private chat: keep the ticket's copy in step
+		h.app.mirrorEdit(ctx, chatID, msg, messageID, buttonNames(buttons))
 	}
 	return msg, err
 }

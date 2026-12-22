@@ -30,6 +30,10 @@ var changes = []change{
 		"tickets now show everything the bot says to a player and what they answer, also when they book a name or fill in the form for a special",
 		"no more notifications when a player is just talking to the bot, only when its for us",
 	}},
+	{4, []string{
+		"a players chat with the bot is now one message in the ticket that gets edited, so you only get a notification for the first one",
+		"that one comes without sound, telegram doesnt let bots skip it completely. careful, /delete on it removes the whole chat for the player",
+	}},
 }
 
 type change struct {
