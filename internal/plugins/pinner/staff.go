@@ -283,10 +283,7 @@ func (p *Plugin) overview(ctx context.Context, here int64) (string, []plugin.But
 			if name == "" {
 				name = "a message"
 			}
-			line := "• " + esc(name)
-			if id, ok := strings.CutPrefix(strconv.FormatInt(chat, 10), "-100"); ok {
-				line = fmt.Sprintf(`• <a href="https://t.me/c/%s/%d">%s</a>`, id, q.Msg, esc(name))
-			}
+			line := "• " + link(chat, q)
 			if chat != here {
 				line += " (game group)"
 			}
@@ -303,6 +300,8 @@ func (p *Plugin) overview(ctx context.Context, here int64) (string, []plugin.But
 				line += ", until the game ends"
 			case turnHour:
 				line += ", for an hour"
+			case turnSet:
+				line += ", " + p.endText(ctx, q.End)
 			case turnKeep:
 				line += ", was pinned before and comes back"
 			}
@@ -337,6 +336,11 @@ func (p *Plugin) HandleCallback(ctx context.Context, c *plugin.Callback) string 
 	switch {
 	case parts[0] == "off":
 		text = p.stop(ctx, chat, msg)
+	case parts[0] == "turn" && len(parts) == 4:
+		text = p.answer(ctx, chat, msg, parts[3])
+		if parts[3] == "now" {
+			p.check(ctx, chat)
+		}
 	case parts[0] == "pin" && len(parts) == 4 && p.pinsIn(chat):
 		end, err := p.readEnd(ctx, parts[3])
 		if err != nil {

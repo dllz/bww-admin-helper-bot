@@ -1,6 +1,7 @@
 // Package pinner keeps a message pinned for as long as staff want, in the game group and the admin chats.
 // When something else is pinned over it, that gets its turn first: a game's list of players until joining
-// ends, any other message for the game or an hour. Then the earlier message is back.
+// ends, any other message for the game or an hour. Then the earlier message is back. If it can't tell whether
+// a bot's message is a list of players, it asks how long.
 package pinner
 
 import (
@@ -29,6 +30,7 @@ const (
 	otherFor  = time.Hour        // how long a message someone else pinned stays when no game is running
 	gameLimit = 3 * time.Hour    // and at most during a game, in case the stats never say it ended
 	lateStats = 90 * time.Second // how far the stats can be behind on the game
+	listFor   = time.Hour        // a bot's message older than this isn't the list of a game people can still join
 	settling  = 10 * time.Second // how long Telegram may still show the old pin
 	maxHidden = 10               // older pins looked for under a new one
 	maxLabel  = 40
@@ -40,6 +42,7 @@ const (
 	turnGame = "game" // until the running game ends
 	turnHour = "hour"
 	turnKeep = "keep" // it was there before ours, so it comes back after ours
+	turnSet  = "set"  // until End, which staff picked
 )
 
 // End is when staff want a pin to end. The zero End is never.
@@ -58,9 +61,11 @@ type Pin struct {
 	End   End       `json:"end,omitzero"`
 
 	// For messages that someone else pinned.
-	Turn     string `json:"turn,omitempty"` // "" for ours
-	FromBot  bool   `json:"from_bot,omitempty"`
+	Turn     string `json:"turn,omitempty"`      // "" for ours
+	FromBot  bool   `json:"from_bot,omitempty"`  // a new message of another bot, so maybe a list of players
 	SawJoins bool   `json:"saw_joins,omitempty"` // the stats showed the game people are joining
+	Unsure   bool   `json:"unsure,omitempty"`    // the stats don't tell if it's a list of players, so staff are asked
+	Asked    int    `json:"asked,omitempty"`     // the message that asks them
 }
 
 func (p *Pin) ours() bool { return p.Turn == "" }
@@ -147,7 +152,10 @@ func (p *Plugin) load(ctx context.Context, chat int64) ([]*Pin, error) {
 }
 
 func (p *Plugin) save(ctx context.Context, chat int64, pins []*Pin) error {
-	var err error
+	old, err := p.load(ctx, chat)
+	if err != nil {
+		p.h.Log().Warn("load pins", "chat", chat, "err", err)
+	}
 	if len(pins) == 0 {
 		err = p.h.Data().Delete(ctx, chatKey(chat))
 	} else {
@@ -158,8 +166,16 @@ func (p *Plugin) save(ctx context.Context, chat int64, pins []*Pin) error {
 	}
 	if err != nil {
 		p.h.Log().Error("save pins", "chat", chat, "err", err)
+		return err
 	}
-	return err
+	for _, q := range old {
+		if q.Asked != 0 && find(pins, q.Msg) == nil { // this also takes the buttons away
+			if err := p.h.Edit(ctx, chat, q.Asked, "👍 "+link(chat, q)+" isn't pinned any more, so no need to pick."); err != nil {
+				p.h.Log().Warn("edit question", "chat", chat, "err", err)
+			}
+		}
+	}
+	return nil
 }
 
 func find(pins []*Pin, msg int) *Pin {
@@ -203,11 +219,16 @@ func gameOf(g *bww.LiveGame) game {
 	return game{known: true, joining: joining, playing: g != nil && !joining}
 }
 
+// otherBot reports whether another bot wrote a message. Anonymous admins and channels also write through a bot
+// account, but have a sender chat.
+func (p *Plugin) otherBot(m *models.Message) bool {
+	return m.From != nil && m.From.IsBot && m.SenderChat == nil && !strings.EqualFold(m.From.Username, p.h.BotUsername())
+}
+
 // theirs is a message that someone else pinned.
 func (p *Plugin) theirs(m *models.Message, g game) *Pin {
 	q := &Pin{Msg: m.ID, Label: label(m), Up: true, Since: p.h.Now()}
-	// Anonymous admins and channels also write through a bot account, but have a sender chat.
-	q.FromBot = m.From != nil && m.From.IsBot && m.SenderChat == nil && !strings.EqualFold(m.From.Username, p.h.BotUsername())
+	q.FromBot = p.otherBot(m) && q.Since.Sub(time.Unix(int64(m.Date), 0)) < listFor
 	switch {
 	case g.playing:
 		q.Turn = turnGame
@@ -226,12 +247,14 @@ func (p *Plugin) ended(ctx context.Context, q *Pin, g game) bool {
 	switch q.Turn {
 	case turnKeep:
 		return false
+	case turnSet:
+		return !now.Before(q.End.At)
 	case turnHour:
 		return age >= otherFor
 	case turnGame:
 		if g.known && !g.playing && q.FromBot && age < lateStats {
 			// The stats still had the previous game when the list of players for a new one was pinned.
-			q.Turn, q.SawJoins = turnJoin, g.joining
+			q.Turn, q.SawJoins, q.Unsure = turnJoin, g.joining, !g.joining
 			return false
 		}
 		return g.known && !g.playing || age >= gameLimit
@@ -368,8 +391,13 @@ func (p *Plugin) finish(ctx context.Context, chat int64, pins []*Pin) []*Pin {
 }
 
 // raise puts a message that someone else pinned on top.
-func (p *Plugin) raise(pins []*Pin, m *models.Message, g game) []*Pin {
+func (p *Plugin) raise(chat int64, pins []*Pin, m *models.Message, g game) []*Pin {
 	q := p.theirs(m, g)
+	// Also an old message of a bot can be a list of players that someone pinned by hand.
+	q.Unsure = p.otherBot(m) && chat == p.h.WerewolfGroup() && !g.playing && !g.joining
+	if old := find(pins, m.ID); old != nil {
+		q.Asked = old.Asked
+	}
 	p.h.Log().Info("something else was pinned", "message", m.ID, "from_bot", q.FromBot, "turn", q.Turn)
 	return append(without(pins, m.ID), q)
 }
@@ -395,10 +423,11 @@ func (p *Plugin) check(ctx context.Context, chat int64) {
 	if now != nil && now.ID != pins[len(pins)-1].Msg || slices.ContainsFunc(pins, func(q *Pin) bool { return !q.ours() }) {
 		g = p.game(ctx, chat)
 	}
-	pins = p.compare(pins, now, g)
+	pins = p.compare(chat, pins, now, g)
 	left := pins[:0:0]
 	for _, q := range pins {
 		if !p.ended(ctx, q, g) {
+			q.Unsure = q.Unsure && !g.joining && !g.playing
 			left = append(left, q)
 			continue
 		}
@@ -409,11 +438,13 @@ func (p *Plugin) check(ctx context.Context, chat int64) {
 			}
 		}
 	}
-	_ = p.save(ctx, chat, p.finish(ctx, chat, p.arrange(ctx, chat, left)))
+	left = p.finish(ctx, chat, p.arrange(ctx, chat, left))
+	p.ask(ctx, chat, left)
+	_ = p.save(ctx, chat, left)
 }
 
 // compare works out what others changed, from the message Telegram shows as pinned.
-func (p *Plugin) compare(pins []*Pin, now *models.Message, g game) []*Pin {
+func (p *Plugin) compare(chat int64, pins []*Pin, now *models.Message, g game) []*Pin {
 	top := pins[len(pins)-1]
 	if !top.Up || now != nil && now.ID == top.Msg || p.h.Now().Sub(top.Since) < settling {
 		return pins
@@ -423,7 +454,7 @@ func (p *Plugin) compare(pins []*Pin, now *models.Message, g game) []*Pin {
 			q.Up = true // arrange takes it down again
 			return pins
 		}
-		return p.raise(pins, now, g)
+		return p.raise(chat, pins, now, g)
 	}
 	// The one on top isn't pinned any more.
 	if top.ours() {
@@ -444,7 +475,7 @@ func (p *Plugin) HandlePinned(ctx context.Context, chat int64, m *models.Message
 	if q := find(pins, m.ID); q != nil && (q.ours() || q == pins[len(pins)-1]) {
 		return
 	}
-	_ = p.save(ctx, chat, p.arrange(ctx, chat, p.raise(pins, m, p.game(ctx, chat))))
+	_ = p.save(ctx, chat, p.arrange(ctx, chat, p.raise(chat, pins, m, p.game(ctx, chat))))
 }
 
 // --- for other plugins ---------------------------------------------------------------

@@ -54,6 +54,7 @@ type fakeHost struct {
 	pins    int // calls
 	replies []string
 	buttons []plugin.Button
+	asked   int64 // chat of the last Send
 	edits   []string
 }
 
@@ -78,8 +79,8 @@ func (h *fakeHost) PinnedMessage(context.Context, int64) (*models.Message, error
 func (h *fakeHost) Reply(_ context.Context, _ *models.Message, text string) {
 	h.replies = append(h.replies, text)
 }
-func (h *fakeHost) Send(_ context.Context, _ int64, _ int, text string, b ...plugin.Button) (int, error) {
-	h.replies, h.buttons = append(h.replies, text), b
+func (h *fakeHost) Send(_ context.Context, chat int64, _ int, text string, b ...plugin.Button) (int, error) {
+	h.replies, h.buttons, h.asked = append(h.replies, text), b, chat
 	return 1, nil
 }
 func (h *fakeHost) Edit(_ context.Context, _ int64, _ int, text string, _ ...plugin.Button) error {
@@ -132,7 +133,7 @@ func (x *test) cmd(chat int64, replyTo int, args string) string {
 
 // pinnedBy is someone else pinning a message. Pins of bots are only found by looking.
 func (x *test) pinnedBy(bot bool, id int) {
-	m := &models.Message{ID: id, From: &models.User{ID: 5, IsBot: bot, Username: "someone"}, Text: "hey"}
+	m := &models.Message{ID: id, Date: int(x.h.now.Unix()), From: &models.User{ID: 5, IsBot: bot, Username: "someone"}, Text: "hey"}
 	x.h.pinned[id] = m
 	if !bot {
 		x.p.HandlePinned(x.ctx, group, m)
@@ -229,6 +230,131 @@ func TestOrdinaryMessage(t *testing.T) {
 	x.h.stats.live = nil
 	x.after(20 * time.Second)
 	x.shows(10)
+}
+
+// Without a game, a list of players that is pinned gets an hour, like any other message.
+func TestListWithoutGame(t *testing.T) {
+	x := setup(t)
+	x.cmd(group, 10, "1d")
+	x.pinnedBy(true, 20) // new: maybe people are joining, which the stats don't always show
+	x.after(58 * time.Minute)
+	x.shows(20)
+	x.after(2 * time.Minute)
+	x.shows(10)
+
+	old := &models.Message{ID: 30, Date: int(x.h.now.Add(-3 * time.Hour).Unix()), From: &models.User{ID: 5, IsBot: true, Username: "wolfbot"}}
+	x.h.pinned[30] = old
+	x.p.HandlePinned(x.ctx, group, old)
+	if q := x.p.pins(x.ctx, group)[1]; q.Turn != turnHour {
+		t.Fatal(q.Turn)
+	}
+	x.after(time.Hour)
+	x.shows(10)
+}
+
+// A bot's old message, such as the rules, is no list of players, so it comes back after ours.
+func TestOldBotMessageComesBack(t *testing.T) {
+	x := setup(t)
+	x.h.pinned[50] = &models.Message{ID: 50, Date: int(x.h.now.Add(-24 * time.Hour).Unix()), From: &models.User{ID: 5, IsBot: true, Username: "rulesbot"}}
+	x.cmd(group, 10, "2h")
+	x.shows(10)
+	x.after(2 * time.Hour)
+	x.shows(50)
+}
+
+func TestAskWhenUnsure(t *testing.T) {
+	press := func(x *test, choice string) {
+		t.Helper()
+		if x.h.asked != group {
+			t.Fatal("asked in", x.h.asked)
+		}
+		for _, b := range x.h.buttons {
+			if len("pinner:"+b.Data) > 64 {
+				t.Fatalf("Telegram refuses %q", b.Data)
+			}
+			if strings.HasSuffix(b.Data, ":"+choice) {
+				before := x.h.kv[chatKey(group)]
+				if s := x.p.HandleCallback(x.ctx, &plugin.Callback{Data: b.Data, UserID: 5, ChatID: group, MessageID: 1}); s == "" || x.h.kv[chatKey(group)] != before {
+					t.Fatal("a player pressed it")
+				}
+				if s := x.p.HandleCallback(x.ctx, &plugin.Callback{Data: b.Data, UserID: 99, ChatID: group, MessageID: 1}); s != "" {
+					t.Fatal(s)
+				}
+				return
+			}
+		}
+		t.Fatalf("no button for %s: %v", choice, x.h.buttons)
+	}
+	asked := func(x *test) int {
+		n := 0
+		for _, s := range x.h.replies {
+			if strings.Contains(s, "how long should it stay") {
+				n++
+			}
+		}
+		return n
+	}
+	start := func() *test {
+		x := setup(t)
+		x.cmd(group, 10, "7d")
+		x.pinnedBy(true, 20)
+		if asked(x) != 0 {
+			t.Fatal("asked before the stats could show the game")
+		}
+		x.after(2 * time.Minute)
+		x.after(time.Minute)
+		if asked(x) != 1 {
+			t.Fatal(x.h.replies)
+		}
+		return x
+	}
+
+	x := start()
+	press(x, "3h")
+	x.h.stats.live = &bww.LiveGame{GamePhase: "NIGHT"} // the team picked, so games don't matter
+	x.after(179 * time.Minute)
+	x.shows(20)
+	x.after(time.Minute)
+	x.shows(10)
+
+	x = start()
+	press(x, "now")
+	x.shows(10)
+
+	x = start()
+	press(x, "join")
+	x.h.stats.live = &bww.LiveGame{GamePhase: "NIGHT"}
+	x.after(time.Minute)
+	x.shows(10)
+
+	x = start() // no answer
+	x.after(time.Hour)
+	x.shows(10)
+	if n := len(x.h.edits); n != 1 || !strings.Contains(x.h.edits[0], "no need to pick") {
+		t.Fatal(x.h.edits)
+	}
+	press(x, "1h") // too late
+	if s := x.h.edits[len(x.h.edits)-1]; !strings.Contains(s, "isn't pinned any more") {
+		t.Fatal(s)
+	}
+
+	for name, live := range map[string]*bww.LiveGame{"joining": {GamePhase: "JOINING"}, "playing": {GamePhase: "NIGHT"}} {
+		x = setup(t)
+		x.cmd(group, 10, "7d")
+		x.h.stats.live = live
+		x.pinnedBy(true, 20)
+		x.after(5 * time.Minute)
+		if asked(x) != 0 {
+			t.Fatal("asked while " + name)
+		}
+	}
+	x = setup(t)
+	x.cmd(group, 10, "7d")
+	x.pinnedBy(false, 20) // a person's message has its hour
+	x.after(5 * time.Minute)
+	if asked(x) != 0 {
+		t.Fatal(x.h.replies)
+	}
 }
 
 func TestOlderMessagePinnedByHand(t *testing.T) {

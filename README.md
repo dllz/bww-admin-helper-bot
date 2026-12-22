@@ -188,6 +188,8 @@ the small interface in `internal/plugin`.
   - From the support group or an admin chat, `/autopin <link of a message> 2h` does the same for a message elsewhere.
   - When something else is pinned over it, that gets its turn and then the earlier message is back. The game's list of players stays until
     joining ends; any other message until the running game ends, or for an hour if there's no game. Pins from before yours come back after it.
+  - If a bot's message is pinned over yours and the stats show no game, the bot can't tell whether it's a list of players. After about
+    90 seconds it asks in the game group how long it should stay. Only the team can use the buttons. Without an answer that's an hour at most.
   - `/autopin` shows what's pinned, with buttons to stop. `/autopin off` stops the newest, or the one you reply to. Unpinning by hand
     doesn't: the bot puts it back.
   - Without a pin of the team, the bot leaves other pins alone.

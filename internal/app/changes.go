@@ -39,6 +39,9 @@ var changes = []change{
 		"if something else gets pinned it comes back after. player list goes when joining ends, other stuff after the game or an hour",
 		"30 min before a special i tag you all in the admin chat, 25 min before the players get a pinned reminder in the group",
 	}},
+	{6, []string{
+		"if a bot message gets pinned over yours and i cant see if its for a game, i ask in the group how long it should stay. only we can click it, no answer is an hour max",
+	}},
 }
 
 type change struct {
